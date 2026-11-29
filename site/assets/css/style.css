@@ -591,7 +591,10 @@ pre,
 
 .feat-track {
   display: flex;
+  align-items: flex-start;
   overflow-x: auto;
+  overflow-y: hidden;
+  transition: height var(--dur) ease;
   scroll-snap-type: x mandatory;
   scroll-behavior: smooth;
   overscroll-behavior-x: contain;
@@ -628,12 +631,11 @@ pre,
   font-size: var(--fs-lg);
 }
 
-/* Every screenshot sits in the same frame, so the slider doesn't jump in height. */
+/* Every screenshot sits in the same frame. The image box is absolutely inset, so its max sizes
+   resolve against a definite box in every engine (Safari ignores % heights in aspect-ratio grids). */
 .feat-shot {
-  display: grid;
-  place-items: center;
+  position: relative;
   aspect-ratio: 16 / 10;
-  padding: var(--s-5);
   border-radius: var(--r-2);
   background:
     radial-gradient(closest-side at 50% 50%, var(--c-accent-soft), transparent),
@@ -641,17 +643,26 @@ pre,
 }
 
 .feat-shot .shot {
+  position: absolute;
+  inset: var(--s-5);
   display: flex;
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: var(--r-2);
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  border: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .feat-shot img {
   width: auto;
+  height: auto;
   max-width: 100%;
   max-height: 100%;
-  object-fit: contain;
+  border: var(--border);
+  border-radius: var(--r-2);
+  background: var(--c-window);
+  box-shadow: var(--shadow-card);
 }
 
 .feat-nav {
@@ -1185,7 +1196,11 @@ pre,
   }
 
   .feat-shot {
-    padding: var(--s-3);
+    aspect-ratio: 4 / 3;
+  }
+
+  .feat-shot .shot {
+    inset: var(--s-3);
   }
 
   .video-play svg {

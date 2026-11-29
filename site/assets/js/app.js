@@ -320,9 +320,15 @@ const ARCHDESK_RELEASE = {
       track.scrollTo({ left: n * track.clientWidth });
     }
 
+    /* The track is as tall as the current slide: short slides leave no empty space. */
+    function fit() {
+      if (slides[cur]) track.style.height = slides[cur].offsetHeight + "px";
+    }
+
     function mark(i) {
       if (i === cur) return;
       cur = i;
+      fit();
       tabs.forEach((t, k) => {
         if (k === i) t.setAttribute("aria-current", "true");
         else t.removeAttribute("aria-current");
@@ -354,7 +360,9 @@ const ARCHDESK_RELEASE = {
       track.style.scrollBehavior = "auto";
       track.scrollLeft = cur * track.clientWidth;
       track.style.scrollBehavior = "";
+      fit();
     });
+    window.addEventListener("load", fit);
     tabs.forEach((t) => t.addEventListener("click", () => go(Number(t.getAttribute("data-slide")))));
     if (prev) prev.addEventListener("click", () => go(cur - 1));
     if (next) next.addEventListener("click", () => go(cur + 1));
