@@ -153,12 +153,15 @@ const ARCHDESK_RELEASE = {
     else if (mq.addListener) mq.addListener(onChange);
   }
 
-  /* ---- Video: per-language source, poster and captions; placeholder while the file is missing.
+  /* ---- Hero video: per-language source, poster and captions; the main-window screenshot stands
+     in while there is no video for the language. A big play button sits on the poster until the
+     first play, then the native controls take over.
      Portrait phones get the vertical cut (data-*-<lang>-v), everything else the horizontal one;
      rotating the phone swaps them at the same moment. ---- */
   const video = (function () {
     const el = document.getElementById("promo-video");
     const soon = document.getElementById("video-soon");
+    const playBtn = document.getElementById("video-play");
     const noop = { setLang() {}, init() {} };
     if (!el || !soon) return noop;
 
@@ -169,6 +172,7 @@ const ARCHDESK_RELEASE = {
     const trackTpl = el.querySelector("track") ? el.querySelector("track").cloneNode(false) : null;
     let token = 0;
     let curLang = null;
+    let started = false;
 
     /* Variant key: "ru-v" on a portrait phone when that cut exists, else "ru". */
     function variant(lng) {
@@ -179,6 +183,22 @@ const ARCHDESK_RELEASE = {
     function showPlayer(ok) {
       el.hidden = !ok;
       soon.hidden = ok;
+      if (playBtn) playBtn.hidden = !ok || started;
+      /* No video for this language: the hero's "Watch the video" button would lead nowhere. */
+      $$("a[data-play-video]").forEach((a) => (a.hidden = !ok));
+    }
+
+    function markStarted() {
+      started = true;
+      el.controls = true;
+      if (playBtn) playBtn.hidden = true;
+    }
+
+    function play() {
+      if (el.hidden) return false;
+      markStarted();
+      el.play().catch(() => {});
+      return true;
     }
 
     function check(url) {
@@ -269,6 +289,18 @@ const ARCHDESK_RELEASE = {
       const fail = () => showPlayer(false);
       el.addEventListener("error", fail);
       if (source) source.addEventListener("error", fail);
+      el.addEventListener("play", markStarted);
+      if (playBtn) playBtn.addEventListener("click", play);
+      /* "Watch the video" in the hero: bring the player into view and start it. */
+      $$("a[data-play-video]").forEach((a) =>
+        a.addEventListener("click", (e) => {
+          if (!frame || el.hidden) return;
+          e.preventDefault();
+          const r = frame.getBoundingClientRect();
+          if (r.top < 0 || r.bottom > window.innerHeight) frame.scrollIntoView({ block: "center" });
+          play();
+        })
+      );
       if (portrait) {
         const onTurn = () => {
           if (curLang) setLang(curLang);
@@ -281,11 +313,78 @@ const ARCHDESK_RELEASE = {
     return { setLang, init };
   })();
 
+  /* ---- Features slider: native horizontal scroll with snap (swipe works by itself);
+     tabs, arrows and arrow keys move it, the scroll position drives the active state. ---- */
+  function initSlider(root) {
+    const track = root.querySelector(".feat-track");
+    const slides = $$(".feat-slide", root);
+    const tabs = $$(".feat-tab", root);
+    const tabBar = root.querySelector(".feat-tabs");
+    const prev = root.querySelector('.feat-arrow[data-dir="-1"]');
+    const next = root.querySelector('.feat-arrow[data-dir="1"]');
+    const count = root.querySelector(".feat-count");
+    if (!track || !slides.length) return;
+    let cur = -1;
+    let frameReq = 0;
+
+    function go(i) {
+      const n = Math.max(0, Math.min(slides.length - 1, i));
+      track.scrollTo({ left: n * track.clientWidth });
+    }
+
+    function mark(i) {
+      if (i === cur) return;
+      cur = i;
+      tabs.forEach((t, k) => {
+        if (k === i) t.setAttribute("aria-current", "true");
+        else t.removeAttribute("aria-current");
+      });
+      slides.forEach((s, k) => s.toggleAttribute("inert", k !== i));
+      if (count) count.textContent = i + 1 + " / " + slides.length;
+      if (prev) prev.disabled = i === 0;
+      if (next) next.disabled = i === slides.length - 1;
+      /* Keep the active tab visible in the tab row without scrolling the page. */
+      const tab = tabs[i];
+      if (tab && tabBar) {
+        const l = tab.offsetLeft - tabBar.offsetLeft;
+        if (l < tabBar.scrollLeft || l + tab.offsetWidth > tabBar.scrollLeft + tabBar.clientWidth) {
+          tabBar.scrollTo({ left: l - (tabBar.clientWidth - tab.offsetWidth) / 2, behavior: "smooth" });
+        }
+      }
+    }
+
+    function sync() {
+      frameReq = 0;
+      mark(Math.round(track.scrollLeft / Math.max(1, track.clientWidth)));
+    }
+
+    track.addEventListener("scroll", () => {
+      if (!frameReq) frameReq = requestAnimationFrame(sync);
+    });
+    window.addEventListener("resize", () => {
+      /* Keep the current slide in place when the width changes. */
+      track.style.scrollBehavior = "auto";
+      track.scrollLeft = cur * track.clientWidth;
+      track.style.scrollBehavior = "";
+    });
+    tabs.forEach((t) => t.addEventListener("click", () => go(Number(t.getAttribute("data-slide")))));
+    if (prev) prev.addEventListener("click", () => go(cur - 1));
+    if (next) next.addEventListener("click", () => go(cur + 1));
+    track.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        go(cur + (e.key === "ArrowRight" ? 1 : -1));
+      }
+    });
+    mark(0);
+  }
+
   /* ---- Boot ---- */
   function boot() {
     applyRelease();
     initMenu();
     video.init();
+    $$("[data-slider]").forEach(initSlider);
     $$(".lang-switch button[data-lang]").forEach((b) => {
       b.addEventListener("click", () => setLang(b.getAttribute("data-lang"), { save: true }));
     });

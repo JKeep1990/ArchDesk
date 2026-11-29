@@ -31,17 +31,11 @@ window.ARCHDESK_I18N = {
     "meta.exe": "Только ArchDesk.exe — для обновления",
     "meta.releases": "Все выпуски на GitHub",
 
-    "how.eyebrow": "Как это работает",
-    "how.title": "Три шага — и вы на связи",
-    "how.1.title": "Запустите файл",
-    "how.1.text": "Скачайте архив, распакуйте папку и откройте ArchDesk.exe. Ничего не нужно устанавливать, регистрироваться тоже не нужно.",
-    "how.2.title": "Обменяйтесь ID и паролем",
-    "how.2.text": "Сообщите партнёру свой 9-значный ID и временный пароль — или введите его данные, если подключаетесь вы.",
-    "how.3.title": "Партнёр нажимает «Разрешить»",
-    "how.3.text": "На удалённом компьютере появится запрос: кто подключается и что хочет делать. Пока там не нажмут «Разрешить», сеанс не начнётся.",
 
     "feat.title": "Всё, что нужно для удалённой работы",
     "feat.lead": "Привычный набор инструментов удалённого доступа — в нативном приложении на Rust с интерфейсом на Win32 и Direct2D.",
+    "feat.prev": "Предыдущая возможность",
+    "feat.next": "Следующая возможность",
 
     "f.connect.title": "Подключение по ID",
     "f.connect.text": "У каждого компьютера есть 9-значный ID и временный пароль, который меняется одним нажатием. Введите ID и пароль партнёра — и подключайтесь. Нужно только посмотреть? Отметьте «Только просмотр».",
@@ -91,14 +85,9 @@ window.ARCHDESK_I18N = {
     "f.server.title": "Свой сервер",
     "f.server.text": "Разверните archdesk-server — сигнальный сервер и ретранслятор — на своей Linux-машине. Регистрацию на нём можно закрыть.",
 
-    "video.title": "Посмотрите, как это выглядит",
-    "video.lead": "Короткий ролик о том, как подключиться и что можно делать в сеансе.",
     "video.aria": "Обзорное видео ArchDesk",
     "video.track": "Русские субтитры",
     "video.unsupported": "Ваш браузер не умеет показывать это видео.",
-    "video.soon.title": "Видео скоро появится",
-    "video.soon.text": "А пока загляните в раздел «Возможности»: там снимки всех основных окон.",
-    "video.soon.link": "К возможностям",
 
     "sec.title": "Защита включена по умолчанию",
     "sec.lead": "Шифрование, проверка ключей и согласие встроены в каждый сеанс — настраивать ничего не нужно.",
@@ -173,17 +162,11 @@ window.ARCHDESK_I18N = {
     "meta.exe": "ArchDesk.exe only — for updating",
     "meta.releases": "All releases on GitHub",
 
-    "how.eyebrow": "How it works",
-    "how.title": "Three steps and you're connected",
-    "how.1.title": "Run the file",
-    "how.1.text": "Download the zip, unpack the folder and open ArchDesk.exe. Nothing to install, nothing to sign up for.",
-    "how.2.title": "Share your ID and password",
-    "how.2.text": "Give your partner your 9-digit ID and temporary password — or enter theirs if you're the one connecting.",
-    "how.3.title": "Your partner clicks Allow",
-    "how.3.text": "The remote PC shows a request: who is connecting and what they want to do. Until someone there clicks Allow, no session starts.",
 
     "feat.title": "Everything you need to work remotely",
     "feat.lead": "The familiar remote-access toolkit in a native Rust app with a Win32 and Direct2D interface.",
+    "feat.prev": "Previous feature",
+    "feat.next": "Next feature",
 
     "f.connect.title": "Connect by ID",
     "f.connect.text": "Every PC has a 9-digit ID and a temporary password you can regenerate in one click. Enter your partner's ID and password to connect. Only need to watch? Tick View only.",
@@ -233,14 +216,9 @@ window.ARCHDESK_I18N = {
     "f.server.title": "Your own server",
     "f.server.text": "Run archdesk-server — signaling and relay in one — on your own Linux machine. Registration can be closed.",
 
-    "video.title": "See it in action",
-    "video.lead": "A short video on how to connect and what you can do in a session.",
     "video.aria": "ArchDesk overview video",
     "video.track": "English captions",
     "video.unsupported": "Your browser can't play this video.",
-    "video.soon.title": "Video coming soon",
-    "video.soon.text": "Meanwhile, the Features section has screenshots of all the main windows.",
-    "video.soon.link": "Go to features",
 
     "sec.title": "Secure by default",
     "sec.lead": "Encryption, key checks and consent are built into every session, with nothing to configure.",

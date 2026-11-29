@@ -12,9 +12,9 @@
   <meta property="og:description" content="Один переносимый файл ArchDesk.exe: подключение по ID и паролю, сквозное шифрование, передача файлов, звонки и постоянный доступ. Windows 10/11." data-i18n-attr="content:meta.description">
   <meta property="og:locale" content="ru_RU" data-i18n-skip data-og-locale>
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="assets/css/style.css">
-  <script src="assets/js/i18n.js" defer></script>
-  <script src="assets/js/app.js" defer></script>
+  <link rel="stylesheet" href="assets/css/style.css?v=4">
+  <script src="assets/js/i18n.js?v=4" defer></script>
+  <script src="assets/js/app.js?v=4" defer></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main" data-i18n="skip">Перейти к содержимому</a>
@@ -92,7 +92,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
               <span data-i18n="hero.cta">Скачать для Windows</span>
             </a>
-            <a class="btn btn-lg" href="#video">
+            <a class="btn btn-lg" href="#video" data-play-video>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M10 8.8v6.4l5-3.2z" fill="currentColor"/></svg>
               <span data-i18n="hero.video">Смотреть видео</span>
             </a>
@@ -103,40 +103,28 @@
             <a href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.exe" data-download-exe data-i18n="meta.exe">Только ArchDesk.exe — для обновления</a>
           </p>
         </div>
-        <figure class="hero-shot">
-          <div class="shot">
-            <img src="assets/img/ru/main.webp" data-src-ru="assets/img/ru/main.webp" data-src-en="assets/img/en/main.webp" width="1380" height="972" fetchpriority="high"
-              alt="Главное окно ArchDesk: ваш ID, временный пароль, форма подключения и адресная книга" data-i18n-attr="alt:hero.img">
+        <figure class="hero-shot" id="video">
+          <div class="video-frame">
+            <video id="promo-video" preload="none" playsinline hidden
+              poster="video/archdesk-ru-poster.webp?v=2"
+              data-src-video-ru="video/archdesk-ru.mp4" data-src-video-en="video/archdesk-en.mp4"
+              data-src-video-ru-v="video/archdesk-ru-v.mp4" data-poster-ru-v="video/archdesk-ru-v-poster.webp?v=2"
+              data-poster-ru="video/archdesk-ru-poster.webp?v=2" data-poster-en="assets/img/en/session.webp"
+              data-track-ru="video/archdesk-ru.vtt" data-track-en="video/archdesk-en.vtt"
+              aria-label="Обзорное видео ArchDesk" data-i18n-attr="aria-label:video.aria">
+              <source src="video/archdesk-ru.mp4" type="video/mp4">
+              <track kind="captions" src="video/archdesk-ru.vtt" srclang="ru" label="Русские субтитры" data-i18n-attr="label:video.track">
+              <p data-i18n="video.unsupported">Ваш браузер не умеет показывать это видео.</p>
+            </video>
+            <button class="video-play" id="video-play" type="button" hidden aria-label="Смотреть видео" data-i18n-attr="aria-label:hero.video">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>
+            </button>
+            <div class="video-fallback" id="video-soon">
+              <img src="assets/img/ru/main.webp" data-src-ru="assets/img/ru/main.webp" data-src-en="assets/img/en/main.webp" width="1380" height="972" fetchpriority="high" decoding="async"
+                alt="Главное окно ArchDesk: ваш ID, временный пароль, форма подключения и адресная книга" data-i18n-attr="alt:hero.img">
+            </div>
           </div>
         </figure>
-      </div>
-    </section>
-
-    <!-- How it works -->
-    <section class="section" id="how" aria-labelledby="how-title">
-      <div class="container">
-        <div class="section-head center">
-          <span class="eyebrow" data-i18n="how.eyebrow">Как это работает</span>
-          <h2 id="how-title" data-i18n="how.title">Три шага — и вы на связи</h2>
-        </div>
-        <ol class="steps">
-          <li class="step">
-            <span class="step-num" aria-hidden="true" data-i18n-skip>1</span>
-            <h3 data-i18n="how.1.title">Запустите файл</h3>
-            <p data-i18n="how.1.text">Скачайте архив, распакуйте папку и откройте ArchDesk.exe. Ничего не нужно устанавливать, регистрироваться тоже не нужно.</p>
-          </li>
-          <li class="step">
-            <span class="step-num" aria-hidden="true" data-i18n-skip>2</span>
-            <h3 data-i18n="how.2.title">Обменяйтесь ID и паролем</h3>
-            <p data-i18n="how.2.text">Сообщите партнёру свой 9-значный ID и временный пароль — или введите его данные, если подключаетесь вы.</p>
-            <span class="id-chip" aria-hidden="true" data-i18n-skip>123 456 789</span>
-          </li>
-          <li class="step">
-            <span class="step-num" aria-hidden="true" data-i18n-skip>3</span>
-            <h3 data-i18n="how.3.title">Партнёр нажимает «Разрешить»</h3>
-            <p data-i18n="how.3.text">На удалённом компьютере появится запрос: кто подключается и что хочет делать. Пока там не нажмут «Разрешить», сеанс не начнётся.</p>
-          </li>
-        </ol>
       </div>
     </section>
 
@@ -149,125 +137,155 @@
           <p data-i18n="feat.lead">Привычный набор инструментов удалённого доступа — в нативном приложении на Rust с интерфейсом на Win32 и Direct2D.</p>
         </div>
 
-        <div class="features">
-          <article class="card">
-            <div class="card-body">
-              <div class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        <div class="feat-slider" data-slider>
+          <div class="feat-tabs" role="group" aria-label="Возможности" data-i18n-attr="aria-label:nav.features">
+            <button class="feat-tab" type="button" data-slide="0" aria-controls="slide-connect" aria-current="true" data-i18n="f.connect.title">Подключение по ID</button>
+            <button class="feat-tab" type="button" data-slide="1" aria-controls="slide-consent" data-i18n="f.consent.title">Согласие и права</button>
+            <button class="feat-tab" type="button" data-slide="2" aria-controls="slide-session" data-i18n="f.session.title">Инструменты сеанса</button>
+            <button class="feat-tab" type="button" data-slide="3" aria-controls="slide-files" data-i18n="f.files.title">Файлы</button>
+            <button class="feat-tab" type="button" data-slide="4" aria-controls="slide-calls" data-i18n="f.calls.title">Звонки</button>
+            <button class="feat-tab" type="button" data-slide="5" aria-controls="slide-book" data-i18n="f.book.title">Адресная книга</button>
+            <button class="feat-tab" type="button" data-slide="6" aria-controls="slide-unattended" data-i18n="f.unattended.title">Постоянный доступ</button>
+          </div>
+          <div class="feat-track" tabindex="0" aria-live="polite">
+            <article class="feat-slide" id="slide-connect">
+              <div class="feat-body">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+                </div>
+                <h3 data-i18n="f.connect.title">Подключение по ID</h3>
+                <p data-i18n="f.connect.text">У каждого компьютера есть 9-значный ID и временный пароль, который меняется одним нажатием. Введите ID и пароль партнёра — и подключайтесь. Нужно только посмотреть? Отметьте «Только просмотр».</p>
               </div>
-              <h3 data-i18n="f.connect.title">Подключение по ID</h3>
-              <p data-i18n="f.connect.text">У каждого компьютера есть 9-значный ID и временный пароль, который меняется одним нажатием. Введите ID и пароль партнёра — и подключайтесь. Нужно только посмотреть? Отметьте «Только просмотр».</p>
-            </div>
-            <div class="shot narrow">
-              <img src="assets/img/ru/connect.webp" data-src-ru="assets/img/ru/connect.webp" data-src-en="assets/img/en/connect.webp" width="444" height="548" loading="lazy" decoding="async"
-                alt="Панель с ID компьютера и временным паролем" data-i18n-attr="alt:f.connect.img">
-            </div>
-          </article>
-
-          <article class="card">
-            <div class="card-body">
-              <div class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+              <div class="feat-shot">
+                <div class="shot">
+                  <img src="assets/img/ru/connect.webp" data-src-ru="assets/img/ru/connect.webp" data-src-en="assets/img/en/connect.webp" width="444" height="548" decoding="async"
+                    alt="Панель с ID компьютера и временным паролем" data-i18n-attr="alt:f.connect.img">
+                </div>
               </div>
-              <h3 data-i18n="f.consent.title">Согласие и права</h3>
-              <p data-i18n="f.consent.text">Человек за компьютером видит, что именно у него просят: «Экран», «Мышь и клавиатура». Он может разрешить, отклонить или отметить «Всегда разрешать это устройство». Пока он не нажмёт кнопку, ничего не произойдёт.</p>
-            </div>
-            <div class="shot medium">
-              <img src="assets/img/ru/consent.webp" data-src-ru="assets/img/ru/consent.webp" data-src-en="assets/img/en/consent.webp" width="636" height="408" loading="lazy" decoding="async"
-                alt="Запрос на подключение с кнопками «Отклонить» и «Разрешить»" data-i18n-attr="alt:f.consent.img">
-            </div>
-          </article>
-
-          <article class="card card-wide">
-            <div class="card-body">
-              <div class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+            </article>
+            <article class="feat-slide" id="slide-consent">
+              <div class="feat-body">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+                </div>
+                <h3 data-i18n="f.consent.title">Согласие и права</h3>
+                <p data-i18n="f.consent.text">Человек за компьютером видит, что именно у него просят: «Экран», «Мышь и клавиатура». Он может разрешить, отклонить или отметить «Всегда разрешать это устройство». Пока он не нажмёт кнопку, ничего не произойдёт.</p>
               </div>
-              <h3 data-i18n="f.session.title">Инструменты сеанса</h3>
-              <p data-i18n="f.session.text">Всё под рукой — на компактной панели поверх удалённого экрана.</p>
-              <ul class="ticks">
-                <li data-i18n="f.session.l1">Качество: Авто, Скорость, Баланс, Качество или вручную — с выбором частоты кадров и разрешения</li>
-                <li data-i18n="f.session.l2">Масштаб по окну, 100 % или с заполнением; переключение между мониторами</li>
-                <li data-i18n="f.session.l3">Системные сочетания: Ctrl+Shift+Esc, Win, Alt+Tab, Esc, а через службу — и Ctrl+Alt+Del</li>
-                <li data-i18n="f.session.l4">Звук удалённого компьютера; микрофон — по желанию, по умолчанию выключен</li>
-                <li data-i18n="f.session.l5">Чат, снимок экрана по F12, полноэкранный режим и задержка связи в реальном времени</li>
-              </ul>
-            </div>
-            <div class="shot">
-              <img src="assets/img/ru/session.webp" data-src-ru="assets/img/ru/session.webp" data-src-en="assets/img/en/session.webp" width="1680" height="1050" loading="lazy" decoding="async"
-                alt="Сеанс с панелью инструментов и открытым чатом" data-i18n-attr="alt:f.session.img">
-            </div>
-          </article>
-
-          <article class="card card-wide flip">
-            <div class="card-body">
-              <div class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <div class="feat-shot">
+                <div class="shot">
+                  <img src="assets/img/ru/consent.webp" data-src-ru="assets/img/ru/consent.webp" data-src-en="assets/img/en/consent.webp" width="636" height="408" loading="lazy" decoding="async"
+                    alt="Запрос на подключение с кнопками «Отклонить» и «Разрешить»" data-i18n-attr="alt:f.consent.img">
+                </div>
               </div>
-              <h3 data-i18n="f.files.title">Файлы</h3>
-              <p data-i18n="f.files.text">Двухпанельный файловый менеджер прямо в сеансе.</p>
-              <ul class="ticks">
-                <li data-i18n="f.files.l1">Перетаскивайте файлы из Проводника, а удалённые — прямо на свой рабочий стол</li>
-                <li data-i18n="f.files.l2">После обрыва связи передача продолжится с того же места; очередь с паузой, отменой и оставшимся временем</li>
-                <li data-i18n="f.files.l3">Если файл уже есть: спросить, пропустить, заменить или сохранить оба</li>
-                <li data-i18n="f.files.l4">Каждый файл сверяется по CRC-32, а при желании — ещё и по BLAKE3</li>
-              </ul>
-            </div>
-            <div class="shot">
-              <img src="assets/img/ru/files.webp" data-src-ru="assets/img/ru/files.webp" data-src-en="assets/img/en/files.webp" width="1500" height="960" loading="lazy" decoding="async"
-                alt="Файловый менеджер: этот и удалённый компьютер, внизу очередь передач" data-i18n-attr="alt:f.files.img">
-            </div>
-          </article>
-
-          <article class="card">
-            <div class="card-body">
-              <div class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>
+            </article>
+            <article class="feat-slide" id="slide-session">
+              <div class="feat-body">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+                </div>
+                <h3 data-i18n="f.session.title">Инструменты сеанса</h3>
+                <p data-i18n="f.session.text">Всё под рукой — на компактной панели поверх удалённого экрана.</p>
+                <ul class="ticks">
+                  <li data-i18n="f.session.l1">Качество: Авто, Скорость, Баланс, Качество или вручную — с выбором частоты кадров и разрешения</li>
+                  <li data-i18n="f.session.l2">Масштаб по окну, 100 % или с заполнением; переключение между мониторами</li>
+                  <li data-i18n="f.session.l3">Системные сочетания: Ctrl+Shift+Esc, Win, Alt+Tab, Esc, а через службу — и Ctrl+Alt+Del</li>
+                  <li data-i18n="f.session.l4">Звук удалённого компьютера; микрофон — по желанию, по умолчанию выключен</li>
+                  <li data-i18n="f.session.l5">Чат, снимок экрана по F12, полноэкранный режим и задержка связи в реальном времени</li>
+                </ul>
               </div>
-              <h3 data-i18n="f.calls.title">Звонки</h3>
-              <p data-i18n="f.calls.text">Видеозвонки на несколько человек с показом экрана. Приглашайте собеседников прямо из адресной книги.</p>
-            </div>
-            <div class="shot">
-              <img src="assets/img/ru/calls.webp" data-src-ru="assets/img/ru/calls.webp" data-src-en="assets/img/en/calls.webp" width="1320" height="900" loading="lazy" decoding="async"
-                alt="Видеозвонок с четырьмя участниками" data-i18n-attr="alt:f.calls.img">
-            </div>
-          </article>
-
-          <article class="card">
-            <div class="card-body">
-              <div class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M5 18a2 2 0 0 1 2-2h12"/><path d="M12 7.5l1 2 2.2.3-1.6 1.5.4 2.2-2-1-2 1 .4-2.2-1.6-1.5 2.2-.3z"/></svg>
+              <div class="feat-shot">
+                <div class="shot">
+                  <img src="assets/img/ru/session.webp" data-src-ru="assets/img/ru/session.webp" data-src-en="assets/img/en/session.webp" width="1680" height="1050" loading="lazy" decoding="async"
+                    alt="Сеанс с панелью инструментов и открытым чатом" data-i18n-attr="alt:f.session.img">
+                </div>
               </div>
-              <h3 data-i18n="f.book.title">Адресная книга</h3>
-              <p data-i18n="f.book.text">Избранное и недавние подключения, Ctrl+1…9 — быстрый вызов избранных. По желанию можно показывать контактам, что вы в сети.</p>
-            </div>
-            <div class="shot">
-              <img src="assets/img/ru/address-book.webp" data-src-ru="assets/img/ru/address-book.webp" data-src-en="assets/img/en/address-book.webp" width="920" height="356" loading="lazy" decoding="async"
-                alt="Адресная книга: избранное и отметки «известный ПК» и «ключ ПК изменился»" data-i18n-attr="alt:f.book.img">
-            </div>
-          </article>
-
-          <article class="card card-wide">
-            <div class="card-body">
-              <div class="card-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>
+            </article>
+            <article class="feat-slide" id="slide-files">
+              <div class="feat-body">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                </div>
+                <h3 data-i18n="f.files.title">Файлы</h3>
+                <p data-i18n="f.files.text">Двухпанельный файловый менеджер прямо в сеансе.</p>
+                <ul class="ticks">
+                  <li data-i18n="f.files.l1">Перетаскивайте файлы из Проводника, а удалённые — прямо на свой рабочий стол</li>
+                  <li data-i18n="f.files.l2">После обрыва связи передача продолжится с того же места; очередь с паузой, отменой и оставшимся временем</li>
+                  <li data-i18n="f.files.l3">Если файл уже есть: спросить, пропустить, заменить или сохранить оба</li>
+                  <li data-i18n="f.files.l4">Каждый файл сверяется по CRC-32, а при желании — ещё и по BLAKE3</li>
+                </ul>
               </div>
-              <h3 data-i18n="f.unattended.title">Постоянный доступ</h3>
-              <p data-i18n="f.unattended.text">Необязательная служба Windows с постоянным паролем — для своих компьютеров, за которыми никто не сидит.</p>
-              <ul class="ticks">
-                <li data-i18n="f.unattended.l1">Пускает только ваши доверенные устройства</li>
-                <li data-i18n="f.unattended.l2">Работает и на экране входа в Windows</li>
-                <li data-i18n="f.unattended.l3">Ctrl+Alt+Del — только если вы сами его включите</li>
-                <li data-i18n="f.unattended.l4">Каждое подключение записывается в журнал событий Windows</li>
-                <li data-i18n="f.unattended.l5">Блокировка после нескольких неверных паролей</li>
-              </ul>
-            </div>
-            <div class="shot">
-              <img src="assets/img/ru/unattended.webp" data-src-ru="assets/img/ru/unattended.webp" data-src-en="assets/img/en/unattended.webp" width="1140" height="840" loading="lazy" decoding="async"
-                alt="Настройки безопасности: постоянный пароль и служба постоянного доступа" data-i18n-attr="alt:f.unattended.img">
-            </div>
-          </article>
+              <div class="feat-shot">
+                <div class="shot">
+                  <img src="assets/img/ru/files.webp" data-src-ru="assets/img/ru/files.webp" data-src-en="assets/img/en/files.webp" width="1500" height="960" loading="lazy" decoding="async"
+                    alt="Файловый менеджер: этот и удалённый компьютер, внизу очередь передач" data-i18n-attr="alt:f.files.img">
+                </div>
+              </div>
+            </article>
+            <article class="feat-slide" id="slide-calls">
+              <div class="feat-body">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>
+                </div>
+                <h3 data-i18n="f.calls.title">Звонки</h3>
+                <p data-i18n="f.calls.text">Видеозвонки на несколько человек с показом экрана. Приглашайте собеседников прямо из адресной книги.</p>
+              </div>
+              <div class="feat-shot">
+                <div class="shot">
+                  <img src="assets/img/ru/calls.webp" data-src-ru="assets/img/ru/calls.webp" data-src-en="assets/img/en/calls.webp" width="1320" height="900" loading="lazy" decoding="async"
+                    alt="Видеозвонок с четырьмя участниками" data-i18n-attr="alt:f.calls.img">
+                </div>
+              </div>
+            </article>
+            <article class="feat-slide" id="slide-book">
+              <div class="feat-body">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M5 18a2 2 0 0 1 2-2h12"/><path d="M12 7.5l1 2 2.2.3-1.6 1.5.4 2.2-2-1-2 1 .4-2.2-1.6-1.5 2.2-.3z"/></svg>
+                </div>
+                <h3 data-i18n="f.book.title">Адресная книга</h3>
+                <p data-i18n="f.book.text">Избранное и недавние подключения, Ctrl+1…9 — быстрый вызов избранных. По желанию можно показывать контактам, что вы в сети.</p>
+              </div>
+              <div class="feat-shot">
+                <div class="shot">
+                  <img src="assets/img/ru/address-book.webp" data-src-ru="assets/img/ru/address-book.webp" data-src-en="assets/img/en/address-book.webp" width="920" height="356" loading="lazy" decoding="async"
+                    alt="Адресная книга: избранное и отметки «известный ПК» и «ключ ПК изменился»" data-i18n-attr="alt:f.book.img">
+                </div>
+              </div>
+            </article>
+            <article class="feat-slide" id="slide-unattended">
+              <div class="feat-body">
+                <div class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>
+                </div>
+                <h3 data-i18n="f.unattended.title">Постоянный доступ</h3>
+                <p data-i18n="f.unattended.text">Необязательная служба Windows с постоянным паролем — для своих компьютеров, за которыми никто не сидит.</p>
+                <ul class="ticks">
+                  <li data-i18n="f.unattended.l1">Пускает только ваши доверенные устройства</li>
+                  <li data-i18n="f.unattended.l2">Работает и на экране входа в Windows</li>
+                  <li data-i18n="f.unattended.l3">Ctrl+Alt+Del — только если вы сами его включите</li>
+                  <li data-i18n="f.unattended.l4">Каждое подключение записывается в журнал событий Windows</li>
+                  <li data-i18n="f.unattended.l5">Блокировка после нескольких неверных паролей</li>
+                </ul>
+              </div>
+              <div class="feat-shot">
+                <div class="shot">
+                  <img src="assets/img/ru/unattended.webp" data-src-ru="assets/img/ru/unattended.webp" data-src-en="assets/img/en/unattended.webp" width="1140" height="840" loading="lazy" decoding="async"
+                    alt="Настройки безопасности: постоянный пароль и служба постоянного доступа" data-i18n-attr="alt:f.unattended.img">
+                </div>
+              </div>
+            </article>
+          </div>
+          <div class="feat-nav">
+            <button class="feat-arrow" type="button" data-dir="-1" aria-label="Предыдущая возможность" data-i18n-attr="aria-label:feat.prev">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg>
+            </button>
+            <span class="feat-count" aria-hidden="true" data-i18n-skip>1 / 7</span>
+            <button class="feat-arrow" type="button" data-dir="1" aria-label="Следующая возможность" data-i18n-attr="aria-label:feat.next">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+          </div>
+        </div>
 
+        <div class="features-extra">
           <article class="card card-compact">
             <div class="card-body">
               <div class="card-icon" aria-hidden="true">
@@ -277,7 +295,6 @@
               <p data-i18n="f.clipboard.text">Текст, изображения, файлы и форматированный текст (RTF и HTML). Скрипты и прочее активное содержимое при этом вычищаются.</p>
             </div>
           </article>
-
           <article class="card card-compact">
             <div class="card-body">
               <div class="card-icon" aria-hidden="true">
@@ -287,41 +304,6 @@
               <p data-i18n="f.server.text">Разверните archdesk-server — сигнальный сервер и ретранслятор — на своей Linux-машине. Регистрацию на нём можно закрыть.</p>
             </div>
           </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Video -->
-    <section class="section" id="video" aria-labelledby="video-title">
-      <div class="container">
-        <div class="section-head center">
-          <span class="eyebrow" data-i18n="nav.video">Видео</span>
-          <h2 id="video-title" data-i18n="video.title">Посмотрите, как это выглядит</h2>
-          <p data-i18n="video.lead">Короткий ролик о том, как подключиться и что можно делать в сеансе.</p>
-        </div>
-        <div class="video-frame">
-          <video id="promo-video" controls preload="none" playsinline hidden
-            poster="video/archdesk-ru-poster.webp"
-            data-src-video-ru="video/archdesk-ru.mp4" data-src-video-en="video/archdesk-en.mp4"
-            data-src-video-ru-v="video/archdesk-ru-v.mp4" data-poster-ru-v="video/archdesk-ru-v-poster.webp"
-            data-poster-ru="video/archdesk-ru-poster.webp" data-poster-en="assets/img/en/session.webp"
-            data-track-ru="video/archdesk-ru.vtt" data-track-en="video/archdesk-en.vtt"
-            aria-label="Обзорное видео ArchDesk" data-i18n-attr="aria-label:video.aria">
-            <source src="video/archdesk-ru.mp4" type="video/mp4">
-            <track kind="captions" src="video/archdesk-ru.vtt" srclang="ru" label="Русские субтитры" data-i18n-attr="label:video.track">
-            <p data-i18n="video.unsupported">Ваш браузер не умеет показывать это видео.</p>
-          </video>
-          <div class="video-soon" id="video-soon">
-            <img src="assets/img/ru/session.webp" data-src-ru="assets/img/ru/session.webp" data-src-en="assets/img/en/session.webp" width="1680" height="1050" loading="lazy" decoding="async" alt="">
-            <div class="video-soon-body">
-              <span class="video-soon-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z" fill="currentColor"/></svg>
-              </span>
-              <h3 data-i18n="video.soon.title">Видео скоро появится</h3>
-              <p data-i18n="video.soon.text">А пока загляните в раздел «Возможности»: там снимки всех основных окон.</p>
-              <a class="btn btn-sm" href="#features" data-i18n="video.soon.link">К возможностям</a>
-            </div>
-          </div>
         </div>
       </div>
     </section>

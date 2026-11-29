@@ -453,15 +453,16 @@ pre,
   overflow: hidden;
 }
 
+/* The video gets the wider column so the app on its poster reads at a glance. */
 .hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
   align-items: center;
-  gap: var(--s-8);
+  gap: var(--s-7);
 }
 
 .hero h1 {
-  font-size: var(--fs-4xl);
+  font-size: var(--fs-3xl);
   letter-spacing: -0.02em;
 }
 
@@ -539,70 +540,168 @@ pre,
   width: 100%;
 }
 
-.hero-shot .shot {
-  position: relative;
-  isolation: isolate;
-}
+/* ---------- Features ---------- */
 
-/* ---------- How it works ---------- */
-
-.steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s-5);
-  counter-reset: step;
-}
-
-.step {
-  position: relative;
-  padding: var(--s-6);
+/* Slider: tabs on top, one feature (text + screenshot) per slide, swipe or arrows. */
+.feat-slider {
   border: var(--border);
   border-radius: var(--r-3);
   background: var(--c-surface);
+  overflow: hidden;
 }
 
-.step-num {
-  display: inline-grid;
+.feat-tabs {
+  display: flex;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border-bottom: 1px solid var(--c-divider);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.feat-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.feat-tab {
+  flex: none;
+  padding: var(--s-2) var(--s-4);
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--c-text3);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur), color var(--dur), border-color var(--dur);
+}
+
+.feat-tab:hover {
+  background: var(--c-control);
+  color: var(--c-text);
+}
+
+.feat-tab[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--c-accent-1) 40%, transparent);
+  background: var(--c-accent-soft);
+  color: var(--c-text);
+}
+
+.feat-track {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.feat-track::-webkit-scrollbar {
+  display: none;
+}
+
+.feat-track:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-accent-1);
+}
+
+.feat-slide {
+  flex: 0 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: var(--s-7);
+  padding: var(--s-7);
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.feat-body h3 {
+  font-size: var(--fs-2xl);
+}
+
+.feat-body > p {
+  margin-top: var(--s-3);
+  color: var(--c-text3);
+  font-size: var(--fs-lg);
+}
+
+/* Every screenshot sits in the same frame, so the slider doesn't jump in height. */
+.feat-shot {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  padding: var(--s-5);
+  border-radius: var(--r-2);
+  background:
+    radial-gradient(closest-side at 50% 50%, var(--c-accent-soft), transparent),
+    var(--c-sunken);
+}
+
+.feat-shot .shot {
+  display: flex;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--r-2);
+}
+
+.feat-shot img {
+  width: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.feat-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4);
+  padding: 0 var(--s-4) var(--s-5);
+}
+
+.feat-arrow {
+  display: grid;
   place-items: center;
   width: 40px;
   height: 40px;
-  margin-bottom: var(--s-5);
-  border-radius: var(--r-2);
-  background: var(--g-accent-button);
-  color: var(--c-text);
-  font-weight: 700;
-}
-
-.step h3 {
-  font-size: var(--fs-xl);
-}
-
-.step p {
-  margin-top: var(--s-2);
-  color: var(--c-text3);
-}
-
-.id-chip {
-  display: inline-block;
-  margin-top: var(--s-4);
-  padding: var(--s-2) var(--s-3);
   border: var(--border);
-  border-radius: var(--r-1);
-  background: var(--c-sunken);
+  border-radius: var(--r-pill);
+  background: var(--c-control);
   color: var(--c-text);
-  font-family: var(--font-mono);
-  font-size: var(--fs-lg);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  word-spacing: 0.2em;
+  cursor: pointer;
+  transition: background var(--dur), opacity var(--dur);
 }
 
-/* ---------- Features ---------- */
+.feat-arrow:hover {
+  background: var(--c-control-hover);
+}
 
-.features {
+.feat-arrow:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.feat-arrow svg {
+  width: 20px;
+  height: 20px;
+}
+
+.feat-count {
+  min-width: 48px;
+  color: var(--c-text4);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.features-extra {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s-5);
+  margin-top: var(--s-5);
 }
 
 .card {
@@ -613,18 +712,6 @@ pre,
   border: var(--border);
   border-radius: var(--r-3);
   background: var(--c-surface);
-}
-
-.card-wide {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  align-items: center;
-  gap: var(--s-7);
-}
-
-.card-wide.flip .card-body {
-  order: 2;
 }
 
 .card-icon {
@@ -677,31 +764,10 @@ pre,
   transform: rotate(-45deg);
 }
 
-.card .shot {
-  margin-top: auto;
-  border-radius: var(--r-2);
-}
-
-.card .shot.narrow {
-  max-width: 320px;
-  margin-inline: auto;
-}
-
-.card .shot.medium {
-  max-width: 424px;
-  margin-inline: auto;
-}
-
-.card-compact {
-  justify-content: flex-start;
-}
-
-/* ---------- Video ---------- */
+/* ---------- Hero video ---------- */
 
 .video-frame {
   position: relative;
-  max-width: 960px;
-  margin-inline: auto;
   overflow: hidden;
   border: var(--border);
   border-radius: var(--r-3);
@@ -710,11 +776,12 @@ pre,
   aspect-ratio: 16 / 9;
 }
 
-/* Portrait phones play the vertical cut (app.js adds .is-vertical): 9:16, never taller than the screen. */
+/* Portrait phones play the vertical cut (app.js adds .is-vertical): 9:16, never taller than most of the screen. */
 .video-frame.is-vertical {
   aspect-ratio: 9 / 16;
-  max-width: min(100%, calc(80vh * 9 / 16));
-  max-width: min(100%, calc(80svh * 9 / 16));
+  max-width: min(100%, calc(72vh * 9 / 16));
+  max-width: min(100%, calc(72svh * 9 / 16));
+  margin-inline: auto;
 }
 
 .video-frame video {
@@ -724,55 +791,53 @@ pre,
   object-fit: contain;
 }
 
-.video-soon {
+/* Big play button over the poster; hidden once the video starts (native controls take over). */
+.video-play {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  padding: var(--s-5);
-  text-align: center;
+  width: 100%;
+  border: 0;
+  background: linear-gradient(to top, color-mix(in srgb, var(--c-canvas) 40%, transparent), transparent 50%);
+  color: var(--c-text);
+  cursor: pointer;
 }
 
-.video-soon img {
+.video-play svg {
+  box-sizing: content-box;
+  width: 32px;
+  height: 32px;
+  padding: var(--s-5);
+  border-radius: var(--r-pill);
+  background: var(--g-accent-button);
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--c-accent-1) 22%, transparent), var(--shadow-card);
+  transition: transform var(--dur);
+}
+
+.video-play:hover svg {
+  transform: scale(1.06);
+}
+
+.video-play:focus-visible {
+  outline: none;
+}
+
+.video-play:focus-visible svg {
+  box-shadow: var(--ring);
+}
+
+/* No video for this language: the main-window screenshot stands in. */
+.video-fallback {
   position: absolute;
   inset: 0;
+}
+
+.video-fallback img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.18;
-  filter: blur(4px);
-}
-
-.video-soon-body {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: var(--s-3);
-  max-width: 420px;
-}
-
-.video-soon-icon {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border: var(--border);
-  border-radius: var(--r-pill);
-  background: var(--c-surface);
-  color: var(--c-accent-1);
-}
-
-.video-soon-icon svg {
-  width: 24px;
-  height: 24px;
-}
-
-.video-soon h3 {
-  font-size: var(--fs-xl);
-}
-
-.video-soon p {
-  color: var(--c-text3);
+  object-position: top left;
 }
 
 /* ---------- Security ---------- */
@@ -989,13 +1054,20 @@ pre,
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .card-wide {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s-5);
+  .hero-shot {
+    max-width: 720px;
   }
 
-  .card-wide.flip .card-body {
-    order: 0;
+  .feat-slide {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--s-5);
+    padding: var(--s-6);
+  }
+
+  /* Screenshot first: every slide starts the same way, the text length only changes the tail. */
+  .feat-shot {
+    order: -1;
   }
 }
 
@@ -1010,8 +1082,7 @@ pre,
     display: grid;
   }
 
-  .steps,
-  .features {
+  .features-extra {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1061,9 +1132,31 @@ pre,
     width: 100%;
   }
 
-  .card,
-  .step {
+  .card {
     padding: var(--s-5);
+  }
+
+  .feat-slide {
+    align-content: start;
+    padding: var(--s-5) var(--s-4);
+  }
+
+  .feat-body h3 {
+    font-size: var(--fs-xl);
+  }
+
+  .feat-body > p {
+    font-size: var(--fs-md);
+  }
+
+  .feat-shot {
+    padding: var(--s-3);
+  }
+
+  .video-play svg {
+    width: 24px;
+    height: 24px;
+    padding: var(--s-4);
   }
 
   .final {
@@ -1072,14 +1165,6 @@ pre,
 
   .net-note {
     flex-direction: column;
-  }
-
-  .video-soon-icon {
-    display: none;
-  }
-
-  .video-soon p {
-    font-size: var(--fs-sm);
   }
 }
 
