@@ -184,8 +184,6 @@ const ARCHDESK_RELEASE = {
       el.hidden = !ok;
       soon.hidden = ok;
       if (playBtn) playBtn.hidden = !ok || started;
-      /* No video for this language: the hero's "Watch the video" button would lead nowhere. */
-      $$("a[data-play-video]").forEach((a) => (a.hidden = !ok));
     }
 
     function markStarted() {
@@ -291,16 +289,6 @@ const ARCHDESK_RELEASE = {
       if (source) source.addEventListener("error", fail);
       el.addEventListener("play", markStarted);
       if (playBtn) playBtn.addEventListener("click", play);
-      /* "Watch the video" in the hero: bring the player into view and start it. */
-      $$("a[data-play-video]").forEach((a) =>
-        a.addEventListener("click", (e) => {
-          if (!frame || el.hidden) return;
-          e.preventDefault();
-          const r = frame.getBoundingClientRect();
-          if (r.top < 0 || r.bottom > window.innerHeight) frame.scrollIntoView({ block: "center" });
-          play();
-        })
-      );
       if (portrait) {
         const onTurn = () => {
           if (curLang) setLang(curLang);

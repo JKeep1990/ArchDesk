@@ -12,9 +12,9 @@
   <meta property="og:description" content="Один переносимый файл ArchDesk.exe: подключение по ID и паролю, сквозное шифрование, передача файлов, звонки и постоянный доступ. Windows 10/11." data-i18n-attr="content:meta.description">
   <meta property="og:locale" content="ru_RU" data-i18n-skip data-og-locale>
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="assets/css/style.css?v=4">
+  <link rel="stylesheet" href="assets/css/style.css?v=5">
   <script src="assets/js/i18n.js?v=4" defer></script>
-  <script src="assets/js/app.js?v=4" defer></script>
+  <script src="assets/js/app.js?v=5" defer></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main" data-i18n="skip">Перейти к содержимому</a>
@@ -91,10 +91,6 @@
             <a class="btn btn-primary btn-lg" href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip" data-download>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
               <span data-i18n="hero.cta">Скачать для Windows</span>
-            </a>
-            <a class="btn btn-lg" href="#video" data-play-video>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M10 8.8v6.4l5-3.2z" fill="currentColor"/></svg>
-              <span data-i18n="hero.video">Смотреть видео</span>
             </a>
           </div>
           <p class="release-meta">
@@ -321,52 +317,64 @@
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
             </div>
-            <h3 data-i18n="sec.e2e.title">Сквозное шифрование</h3>
-            <p data-i18n="sec.e2e.text">Сеансы шифруются по протоколу Noise (X25519, AEAD), подлинность каждого пакета проверяется.</p>
+            <div>
+              <h3 data-i18n="sec.e2e.title">Сквозное шифрование</h3>
+              <p data-i18n="sec.e2e.text">Сеансы шифруются по протоколу Noise (X25519, AEAD), подлинность каждого пакета проверяется.</p>
+            </div>
           </div>
           <div class="sec-item">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="8" cy="14" r="4"/><path d="M11 11l8-8M16 6l3 3M14 8l2 2"/></svg>
             </div>
-            <h3 data-i18n="sec.key.title">Свой ключ у каждого ПК</h3>
-            <p data-i18n="sec.key.text">У каждого компьютера собственный ключ Ed25519. Он хранится в зашифрованном виде с помощью Windows DPAPI.</p>
+            <div>
+              <h3 data-i18n="sec.key.title">Свой ключ у каждого ПК</h3>
+              <p data-i18n="sec.key.text">У каждого компьютера собственный ключ Ed25519. Он хранится в зашифрованном виде с помощью Windows DPAPI.</p>
+            </div>
           </div>
           <div class="sec-item">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
             </div>
-            <h3 data-i18n="sec.pin.title">Смену ключа видно сразу</h3>
-            <p data-i18n="sec.pin.text">Приложение запоминает ключ каждого компьютера, к которому вы подключались, и громко предупреждает, если он изменился.</p>
+            <div>
+              <h3 data-i18n="sec.pin.title">Смену ключа видно сразу</h3>
+              <p data-i18n="sec.pin.text">Приложение запоминает ключ каждого компьютера, к которому вы подключались, и громко предупреждает, если он изменился.</p>
+            </div>
           </div>
           <div class="sec-item">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M8 12.5l2.5 2.5L16 9.5"/><circle cx="12" cy="12" r="9"/></svg>
             </div>
-            <h3 data-i18n="sec.consent.title">Ничего без согласия</h3>
-            <p data-i18n="sec.consent.text">В обычном режиме сеанс начинается только после того, как человек за компьютером нажмёт «Разрешить».</p>
+            <div>
+              <h3 data-i18n="sec.consent.title">Ничего без согласия</h3>
+              <p data-i18n="sec.consent.text">В обычном режиме сеанс начинается только после того, как человек за компьютером нажмёт «Разрешить».</p>
+            </div>
           </div>
           <div class="sec-item">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/><path d="M9 12l2 2 4-4"/></svg>
             </div>
-            <h3 data-i18n="sec.updates.title">Подписанные обновления</h3>
-            <p data-i18n="sec.updates.text">Обновления проверяются вручную по манифесту с подписью Ed25519 и никогда не устанавливаются сами.</p>
+            <div>
+              <h3 data-i18n="sec.updates.title">Подписанные обновления</h3>
+              <p data-i18n="sec.updates.text">Обновления проверяются вручную по манифесту с подписью Ed25519 и никогда не устанавливаются сами.</p>
+            </div>
           </div>
           <div class="sec-item">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9.5 12.5l5 5M14.5 12.5l-5 5"/></svg>
             </div>
-            <h3 data-i18n="sec.dumps.title">Отчёты о сбоях без памяти</h3>
-            <p data-i18n="sec.dumps.text">Аварийные дампы не содержат содержимого памяти процесса.</p>
+            <div>
+              <h3 data-i18n="sec.dumps.title">Отчёты о сбоях без памяти</h3>
+              <p data-i18n="sec.dumps.text">Аварийные дампы не содержат содержимого памяти процесса.</p>
+            </div>
           </div>
-        </div>
-        <div class="net-note">
-          <div class="card-icon" aria-hidden="true">
+          <div class="sec-item sec-wide">
+            <div class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 12h10"/><circle cx="12" cy="5" r="2"/><path d="M12 7v3"/></svg>
-          </div>
-          <div>
-            <h3 data-i18n="sec.net.title">Сеть</h3>
-            <p data-i18n="sec.net.text">Когда это возможно, компьютеры соединяются напрямую — в локальной сети, по IPv6 или в обход NAT. Если нет — через зашифрованный ретранслятор по UDP или WebSocket.</p>
+            </div>
+            <div>
+              <h3 data-i18n="sec.net.title">Сеть</h3>
+              <p data-i18n="sec.net.text">Когда это возможно, компьютеры соединяются напрямую — в локальной сети, по IPv6 или в обход NAT. Если нет — через зашифрованный ретранслятор по UDP или WebSocket.</p>
+            </div>
           </div>
         </div>
       </div>
@@ -427,29 +435,29 @@
             </div>
           </details>
         </div>
-      </div>
-    </section>
 
-    <!-- Final CTA -->
-    <section class="section" id="download" aria-labelledby="final-title">
-      <div class="container">
-        <div class="final">
-          <h2 id="final-title" data-i18n="final.title">Попробуйте ArchDesk</h2>
-          <p data-i18n="final.text">Архив около 3 МБ, без установки и без учётной записи.</p>
-          <div class="hero-actions">
-            <a class="btn btn-primary btn-lg" href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip" data-download>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
-              <span data-i18n="hero.cta">Скачать для Windows</span>
-            </a>
+        <div class="final" id="download">
+          <div class="final-copy">
+            <h2 id="final-title" data-i18n="final.title">Попробуйте ArchDesk</h2>
+            <p data-i18n="final.text">Архив около 3 МБ, без установки и без учётной записи.</p>
           </div>
-          <p class="release-meta">
-            <span data-i18n-skip>Windows 10/11</span><span class="dot" aria-hidden="true">·</span><span data-i18n-skip>x64</span><span class="dot" aria-hidden="true">·</span><span data-i18n="meta.size">ZIP, ~3 МБ</span><span class="dot" aria-hidden="true">·</span><span data-i18n-skip data-version>v0.2.0</span>
-            <a href="https://github.com/JKeep1990/ArchDesk/releases" data-releases data-i18n="meta.releases">Все выпуски на GitHub</a>
-            <a href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.exe" data-download-exe data-i18n="meta.exe">Только ArchDesk.exe — для обновления</a>
-          </p>
+          <div class="final-get">
+            <div class="hero-actions">
+              <a class="btn btn-primary btn-lg" href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip" data-download>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+                <span data-i18n="hero.cta">Скачать для Windows</span>
+              </a>
+            </div>
+            <p class="release-meta">
+              <span data-i18n-skip>Windows 10/11</span><span class="dot" aria-hidden="true">·</span><span data-i18n-skip>x64</span><span class="dot" aria-hidden="true">·</span><span data-i18n="meta.size">ZIP, ~3 МБ</span><span class="dot" aria-hidden="true">·</span><span data-i18n-skip data-version>v0.2.0</span>
+              <a href="https://github.com/JKeep1990/ArchDesk/releases" data-releases data-i18n="meta.releases">Все выпуски на GitHub</a>
+              <a href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.exe" data-download-exe data-i18n="meta.exe">Только ArchDesk.exe — для обновления</a>
+            </p>
+          </div>
         </div>
       </div>
     </section>
+
   </main>
 
   <footer class="site-footer">
