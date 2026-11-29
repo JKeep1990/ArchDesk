@@ -1,0 +1,45 @@
+# ArchDesk relay-only node (/etc/archdesk/relay.toml): UDP relay + probe ports,
+# no database, no HTTP/WebSocket. It only forwards for sessions whose ticket
+# (issued by the primary, HMAC with the shared secret, bound to node id, both
+# device IDs, the relay token and a ~60 s expiry) verifies locally.
+role = "relay"
+log_level = "info"
+# One small core: one worker thread is plenty.
+worker_threads = 1
+
+[node]
+# Unique per node, 1..; the same id as in the primary's [[nodes]] entry.
+id = 1
+name = "node-1"
+region = ""
+# "<key id>:<hex secret>" from `archdesk-server --gen-node-secret <key id>` (run on
+# the primary). Rotation: add the new key here first, switch the primary's
+# key_id/secret, then remove the old entry (revocation).
+secrets = ["1:REPLACE_WITH_64_HEX_CHARS"]
+
+[relay]
+udp_listen = "0.0.0.0:8953"
+# Second binding port for NAT type detection; "" if 8954/udp cannot be opened.
+probe_listen = "0.0.0.0:8954"
+# Capacity of this node (reported in probe answers as the load score).
+max_sessions = 4
+total_mbps = 20
+session_mbps = 6
+idle_timeout_secs = 60
+# Active allocations per device (from the ticket's device IDs) and hard lifetime.
+max_sessions_per_device = 3
+max_session_secs = 43200
+probe_per_ip_per_sec = 20
+probe_burst = 60
+# Calls (1.11) forwarded here (SFU-lite, opaque E2E packets). A ~20 Mbit/s node:
+# a few calls with a per-sender cap that keeps video at 360p/480p.
+max_calls = 4
+call_kbps = 800
+
+# Telegram alerts from this node (start, relay over 80%, daily summary). The token
+# lives only in its own file (chmod 0640); needs the system curl. Test with
+# archdesk-server --config /etc/archdesk/relay.toml --relay-only --alerts-test
+# [alerts]
+# telegram_chat_id = "<chat id>"
+# telegram_bot_token_file = "/etc/archdesk/telegram-token"
+# daily_summary_hour_utc = 6

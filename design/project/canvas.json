@@ -1,0 +1,20 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-10-15T09:00:00Z"},
+  "title": "ArchDesk UI",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "notes": {
+    "n1": {"x": 0, "y": -140, "text": "A — Главное окно", "kind": "title1", "maxW": 2020},
+    "n2": {"x": 0, "y": 600, "text": "B — Настройки / C — Сессия / G — Диалог согласия", "kind": "title1", "maxW": 2020}
+  },
+  "boards": {
+    "Main.dc.html":        {"x": 0,    "y": 0,   "w": 920,  "h": 600, "title": "A — Главное (тёмная)", "is_interactive": true},
+    "MainLight.dc.html":   {"x": 1000, "y": 0,   "w": 920,  "h": 600, "title": "A — Главное (светлая)", "is_interactive": true},
+    "Settings.dc.html":    {"x": 0,    "y": 720, "w": 760,  "h": 560, "title": "B — Настройки", "is_interactive": true},
+    "Session.dc.html":     {"x": 900,  "y": 720, "w": 1120, "h": 700, "title": "C — Сессия", "is_interactive": true},
+    "Consent.dc.html":     {"x": 0,    "y": 1480,"w": 420,  "h": 240, "title": "G — Диалог согласия", "is_interactive": true}
+  },
+  "order": ["Main.dc.html","MainLight.dc.html","Settings.dc.html","Session.dc.html","Consent.dc.html"],
+  "designSystems": []
+}

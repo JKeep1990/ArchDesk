@@ -1,0 +1,29 @@
+/target/
+/dist/
+*.pdb
+*.csv
+*.log
+# Local-only helper material that is not part of the product source tree.
+/openssh_pkg/
+/setup_minipc.bat
+/setup_ssh.bat
+# Runtime data produced by portable runs next to the exe in the repo.
+ArchDesk.toml
+AddressBook.toml
+# Never commit signing material.
+*.pfx
+*.p12
+*.key
+
+# Local deployment settings (key paths, hosts): never committed.
+/deploy.local.json
+# Infrastructure-specific notes (deploy log, servers, test PCs): local only.
+/docs/private/
+
+# generated test-signing certificates (never commit)
+*.cer
+*.pfx
+
+# local secrets (Telegram bot token etc.)
+tg.env
+*.env

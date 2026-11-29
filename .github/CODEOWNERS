@@ -1,0 +1,8 @@
+# Every change is reviewed by the repository owner (see CODE_SIGNING_POLICY.md, roles).
+*                       @JKeep1990
+
+# Release, signing and supply-chain files: explicit owner review.
+/.github/               @JKeep1990
+/CODE_SIGNING_POLICY.md @JKeep1990
+/deny.toml              @JKeep1990
+/Cargo.lock             @JKeep1990

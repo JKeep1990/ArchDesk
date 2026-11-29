@@ -1,0 +1,466 @@
+// ArchDesk signaling protocol (client <-> server over WSS /archdesk/ws).
+// ARCHITECTURE §6.1. Evolution rules (§7):
+//   * minor bumps may only ADD fields / messages / capability strings;
+//   * field numbers are never reused; removed fields are `reserved`;
+//   * receivers ignore unknown messages (an Envelope whose `body` is unset
+//     after decoding carries a message type this build does not know).
+syntax = "proto3";
+
+package archdesk.signaling;
+
+message ProtoVersion {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+// Transport candidate (ICE-lite). Addresses are textual "ip:port".
+message Candidate {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    HOST = 1;
+    SRFLX = 2;
+    RELAY = 3;
+  }
+  Kind kind = 1;
+  string addr = 2;
+  uint32 priority = 3;
+}
+
+// The envelope `{v, id, type, body}`: `v` is the sender's protocol version,
+// `id` a per-connection request id (0 = unsolicited), and the `body` oneof
+// field number is the message type.
+message Envelope {
+  ProtoVersion v = 1;
+  uint64 id = 2;
+  oneof body {
+    Hello hello = 10;
+    Challenge challenge = 11;
+    Auth auth = 12;
+    Welcome welcome = 13;
+    Ping ping = 14;
+    Pong pong = 15;
+    PresenceQuery presence_query = 16;   // 1.1
+    PresenceReply presence_reply = 17;   // 1.1
+    ConnectRequest connect_request = 20;
+    IncomingRequest incoming_request = 21;
+    ConnectAnswer connect_answer = 22;
+    ConnectReject connect_reject = 23;
+    CandidateUpdate candidate_update = 24;
+    ConnectAck connect_ack = 25;         // 1.1
+    RelayAllocated relay_allocated = 30;
+    RelayBudget relay_budget = 31;
+    RelayRealloc relay_realloc = 32;     // 1.9
+    NodeReport node_report = 33;         // 1.9
+    SessionReport session_report = 40;
+    Error error = 50;
+    // 1.11 calls (cap "calls.v1" in Welcome.features).
+    CallCreate call_create = 60;
+    CallJoin call_join = 61;
+    CallJoined call_joined = 62;
+    CallRoster call_roster = 63;
+    CallLeave call_leave = 64;
+    CallState call_state = 65;
+    CallInvite call_invite = 66;
+    CallInvited call_invited = 67;
+    CallInviteAnswer call_invite_answer = 68;
+    CallKick call_kick = 69;
+    CallEnded call_ended = 70;
+    CallSignal call_signal = 71;
+    CallMediaUpdate call_media_update = 72;
+    CallNodeDown call_node_down = 73;
+    CallModerate call_moderate = 74;
+    CallModerated call_moderated = 75;
+  }
+}
+
+message Hello {
+  string client_ver = 1;
+  ProtoVersion proto_ver = 2;
+  uint32 device_id = 3;
+  // 1.1: single-use token from the previous Welcome; when valid the server
+  // answers with Welcome directly (no Challenge round trip, M4N fast resume).
+  bytes resume_token = 4;
+  // 1.9: this device's online status may be shown to others who query it
+  // ("visible to contacts"; default off = PresenceReply never lists it).
+  bool presence_visible = 5;
+  // 1.10: log in as the companion of `device_id` (the main window next to
+  // the unattended service, which keeps the ID): outgoing sessions only,
+  // never a connect target. Auth.sig is then made with `companion_pub`.
+  // companion_sig = Ed25519(device identity key, auth::companion_payload).
+  bytes companion_pub = 6;
+  uint64 companion_expires = 7;   // unix seconds
+  bytes companion_sig = 8;
+  // 1.12: what this login can do for the user: 0 = window / unknown (older
+  // clients), 1 = headless (the unattended service: no UI, cannot ring),
+  // 2 = notifier agent (`--tray-agent`, a companion with toasts only).
+  // The server routes call invitations to UI-capable logins only.
+  uint32 ui_role = 9;
+  // 1.16: hardware hint (auth::hw_hint, 32 bytes; empty = none). Recorded
+  // only after a valid signature; a soft anti-abuse signal (spoofable).
+  bytes hw_hint = 10;
+}
+
+// Auth.sig = Ed25519(identity key, "archdesk-auth-v1" || nonce || device_id u32 LE).
+message Challenge { bytes nonce = 1; }
+
+message Auth { bytes sig = 1; }
+
+message Welcome {
+  uint64 server_time_ms = 1;
+  repeated string features = 2;
+  // 1.1
+  bytes resume_token = 3;        // valid while connected and resume_ttl_s after a drop
+  uint32 resume_ttl_s = 4;
+  uint32 heartbeat_s = 5;        // client sends Ping at this interval (25 s)
+  ProtoVersion server_proto = 6;
+  // 1.9: relay nodes the client should measure (authenticated: arrives over
+  // the logged-in signaling channel). Empty = single-server setup.
+  repeated RelayNode relay_nodes = 7;
+}
+
+// 1.9: a relay node. id 0 = the signaling server's own relay.
+message RelayNode {
+  uint32 id = 1;
+  string name = 2;      // short label for the UI ("NL", "RU")
+  string region = 3;
+  string udp_addr = 4;  // host:port of the relay / probe port (8953)
+  string probe_addr = 5; // second binding port (8954), may be empty
+  uint32 max_sessions = 6;
+  uint32 total_mbps = 7;
+}
+
+// 1.9: one client's measurement of a node (median RTT of a few probes, the
+// node's own load report from the probe answer).
+message NodeRtt {
+  uint32 node_id = 1;
+  uint32 rtt_ms = 2;
+  uint32 load_score = 3; // 0..100
+  bool full = 4;
+  bool unreachable = 5;
+}
+
+// 1.9: client -> server, the latest measurements (hosts send them while idle,
+// so a connect can pick a node with both sides' RTT at once).
+message NodeReport { repeated NodeRtt rtts = 1; }
+
+// 1.9: client -> server, the session's relay node died: allocate on another one
+// (the server answers both sides with RelayAllocated).
+message RelayRealloc {
+  bytes session_token = 1;
+  uint32 exclude_node = 2;
+}
+
+message Ping { uint64 t = 1; }
+message Pong { uint64 t = 1; }
+
+// 1.1: which of the given IDs are online (at most 64 per query).
+message PresenceQuery { repeated uint32 ids = 1; }
+message PresenceReply { repeated uint32 online = 1; }
+
+// 1.1: server -> controller, answers a ConnectRequest (same envelope id) with
+// the session token used for CandidateUpdate / SessionReport before the host answers.
+message ConnectAck {
+  bytes session_token = 1;
+  uint32 target_id = 2;
+  RelayInfo relay = 3;   // 1.2: relay allocation for this session (also in IncomingRequest)
+}
+
+message ConnectRequest {
+  uint32 target_id = 1;
+  bytes noise_pub = 2;
+  repeated Candidate candidates = 3;
+  repeated string caps = 4;
+  repeated NodeRtt node_rtts = 5;  // 1.9: the controller's measurements
+}
+
+// udp_addr: "host:port" of the UDP relay/rendezvous (empty = signaling host, port 8953).
+// wss_path: path relative to the signaling base ("relay/<hex token>").
+message RelayInfo {
+  bytes relay_token = 1;
+  string udp_addr = 2;
+  string wss_path = 3;
+  uint32 max_kbps = 4;   // 1.2: per-session relay budget
+  uint32 probe_port = 5; // 1.5: second binding-request port (NAT type); 0 = udp port + 1
+  // 1.9: relay node of this allocation; a non-empty ticket means a relay-only
+  // node: bind with BIND_TICKET (the node validates the ticket by HMAC).
+  uint32 node_id = 6;
+  string node_name = 7;
+  bytes ticket = 8;
+  // 1.9 (L4): this side's key for BIND_AUTH (rebinding proves it; the
+  // token alone, visible in every BIND, no longer moves a side).
+  bytes bind_key = 9;
+}
+
+message IncomingRequest {
+  uint32 from_id = 1;
+  bytes noise_pub = 2;
+  repeated Candidate candidates = 3;
+  bytes session_token = 4;
+  RelayInfo relay = 5;
+}
+
+message ConnectAnswer {
+  bytes session_token = 1;
+  repeated Candidate candidates = 2;
+}
+
+message ConnectReject {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    OFFLINE = 1;
+    DECLINED = 2;
+    BUSY = 3;
+    RATE_LIMITED = 4;
+    INCOMPATIBLE_VERSION = 5;
+    TIMEOUT = 6;          // 1.1: the host did not answer in time
+    CANCELLED = 7;        // 1.1: the controller withdrew the request
+  }
+  bytes session_token = 1;
+  Reason reason = 2;
+}
+
+message CandidateUpdate {
+  bytes session_token = 1;
+  Candidate candidate = 2;
+}
+
+message RelayAllocated {
+  bytes session_token = 1;
+  RelayInfo relay = 2;
+}
+
+message RelayBudget {
+  bytes session_token = 1;
+  uint32 max_kbps = 2;
+}
+
+message SessionReport {
+  enum Path {
+    PATH_UNSPECIFIED = 0;
+    LAN = 1;
+    P2P = 2;
+    RELAY_UDP = 3;
+    RELAY_WSS = 4;
+  }
+  bytes session_token = 1;
+  Path path = 2;
+  uint64 duration_ms = 3;
+  uint64 bytes = 4;
+  // 1.5: NAT telemetry. NAT strings: open | eim | edm | no-udp | unknown
+  // (eim = endpoint-independent mapping, edm = endpoint-dependent/symmetric).
+  string nat_local = 5;
+  string nat_remote = 6;
+  uint32 direct_ms = 7;      // session start -> direct path verified; 0 = never
+  string direct_fail = 8;    // why no direct path ("" = success / not tried)
+  uint32 path_switches = 9;
+  uint32 probes_sent = 10;
+}
+
+message Error {
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    BAD_REQUEST = 1;
+    UNAUTHORIZED = 2;
+    RATE_LIMITED = 3;
+    RELAY_FULL = 4;
+    INCOMPATIBLE_VERSION = 5;
+    NOT_FOUND = 6;
+    INTERNAL = 7;
+  }
+  Code code = 1;
+  uint32 retry_after_ms = 2;
+  string message = 3;
+}
+
+// ---- HTTP registration (1.1), body type application/x-protobuf ----
+// GET  /api/v1/register -> RegisterParams
+// POST /api/v1/register  RegisterRequest -> RegisterResponse (or Error with HTTP 4xx)
+// Proof of work: SHA-256("archdesk-pow-v1" || ed25519_pub || x25519_pub || pow_nonce u64 LE)
+// must start with `pow_bits` zero bits. sig = Ed25519("archdesk-register-v1" || ed25519_pub || x25519_pub).
+// 1.16: `GET /api/v1/register?hw=<64 hex>` (optional): pow_bits is adaptive
+// (per source IP / subnet / hardware hint and global load); POST with too
+// little work gets 403 "proof of work" and the client fetches the params again.
+message RegisterParams { uint32 pow_bits = 1; }
+
+message RegisterRequest {
+  bytes ed25519_pub = 1;
+  bytes x25519_pub = 2;
+  bytes sig = 3;
+  uint64 pow_nonce = 4;
+  string client_ver = 5;
+  // 1.16: hardware hint (auth::hw_hint, 32 bytes). Without it the device is
+  // "unverified" (tighter registration and relay tier). Soft signal only.
+  bytes hw_hint = 6;
+}
+
+message RegisterResponse {
+  uint32 device_id = 1;
+  bool existing = 2;   // the key was already registered: same ID returned
+}
+
+// ------------------------------------------------------------------ calls (1.11)
+// Group audio/video calls, up to 4 participants. The primary keeps the
+// roster; media goes through an SFU-lite forwarder on a relay node
+// (proto/src/calls.rs: opaque E2E packets with a small clear header).
+// Keys never reach the server: CallSignal carries pairwise-encrypted key
+// messages between participants.
+
+// Start a call and join it. `static_pub` = the X25519 key used for the
+// pairwise channels (the registered device key; a companion's own key);
+// `eph_pub` = a fresh X25519 key for this call (forward secrecy).
+message CallCreate {
+  string name = 1;
+  bytes static_pub = 2;
+  bytes eph_pub = 3;
+  repeated NodeRtt node_rtts = 4;
+  // 1.14: this client reports media binding (CallState.media_bound); the
+  // server removes it if it has not bound within 30 s (half-open).
+  bool reports_bound = 5;
+}
+
+// Join by short code (or call id, e.g. from an invitation).
+message CallJoin {
+  string code = 1;
+  bytes call_id = 2;
+  string name = 3;
+  bytes static_pub = 4;
+  bytes eph_pub = 5;
+  repeated NodeRtt node_rtts = 6;
+  // 1.14: see CallCreate.reports_bound.
+  bool reports_bound = 7;
+}
+
+// Where this participant sends/receives media.
+message CallMedia {
+  uint32 node_id = 1;
+  string node_name = 2;
+  string udp_addr = 3;
+  bytes ticket = 4;      // CALL_BIND_TICKET (HMAC by the node's key)
+  bytes bind_key = 5;    // CALL_BIND_AUTH key of this participant
+  uint32 handle = 6;     // call routing handle in packet headers
+  uint32 max_kbps = 7;   // per-sender cap on this node
+}
+
+message CallMember {
+  uint32 device_id = 1;
+  uint32 sender_id = 2;  // 1..4, unique in the call
+  string name = 3;
+  bytes static_pub = 4;
+  bytes eph_pub = 5;
+  bool muted = 6;
+  bool camera = 7;
+  bool screen = 8;
+  bool companion = 9;    // static_pub is a companion key (not the registered one)
+  // 1.15: muted by the host and not allowed to unmute (hard mute).
+  bool hard_muted = 10;
+}
+
+message CallJoined {
+  bytes call_id = 1;
+  string code = 2;
+  uint32 sender_id = 3;
+  repeated CallMember roster = 4;
+  CallMedia media = 5;
+  uint32 creator_sender = 6;
+}
+
+message CallRoster {
+  bytes call_id = 1;
+  repeated CallMember members = 2;
+  uint32 creator_sender = 3;   // the host
+  bool locked = 4;             // 1.15: no new joins
+}
+
+// 1.15: host moderation; the server checks that the sender is the host.
+// action: 1 mute mic, 2 mute everyone else, 3 camera off, 4 stop screen
+// share, 5 remove, 6 ban from this call (remove, no rejoin), 7 lock (no new
+// joins), 8 unlock, 9 make host, 10 allow unmute. hard (1, 2): the target
+// cannot unmute until allowed; the host's own node drops its audio.
+message CallModerate {
+  bytes call_id = 1;
+  uint32 action = 2;
+  uint32 target_sender = 3;
+  bool hard = 4;
+}
+
+// 1.15: to the target of a host action (applied by its client).
+message CallModerated {
+  bytes call_id = 1;
+  uint32 action = 2;
+  uint32 by_sender = 3;
+  bool hard = 4;
+}
+
+message CallLeave { bytes call_id = 1; }
+
+message CallState {
+  bytes call_id = 1;
+  bool muted = 2;
+  bool camera = 3;
+  bool screen = 4;
+  // 1.14: the media node accepted this member's ticket (bind reply OK).
+  bool media_bound = 5;
+}
+
+// Invite an online contact; it gets CallInvited (accept = CallJoin by id).
+message CallInvite {
+  bytes call_id = 1;
+  uint32 target_id = 2;
+}
+
+message CallInvited {
+  bytes call_id = 1;
+  string code = 2;
+  uint32 from_id = 3;
+  string from_name = 4;
+  uint32 members = 5;
+  repeated string names = 6;   // who is in the call already
+}
+
+// Decline (or accept) reported back to the inviter.
+message CallInviteAnswer {
+  bytes call_id = 1;
+  uint32 inviter_id = 2;
+  bool accept = 3;
+  uint32 from_id = 4;    // set by the server towards the inviter
+  // 0 = the invitee's answer (accept), from the server: 1 = ringing
+  // (delivered), 2 = offline, 3 = expired (no answer in 30 s); to the
+  // invitee: 4 = withdrawn / expired (close the notification).
+  // 1.12: 5 = no app running on that PC (only a headless service is
+  // online; to the inviter); 6 = answered on another of this ID's logins
+  // (to the invitee's other UI logins: close without a missed entry).
+  // 1.13: the invitee sends state 1 when its window / agent shows the
+  // invitation (only to servers with Welcome feature `calls.ack.v1`); the
+  // server then sends 1 (ringing) to the inviter; delivery alone sends none.
+  uint32 state = 5;
+}
+
+message CallKick {
+  bytes call_id = 1;
+  uint32 sender_id = 2;
+}
+
+message CallEnded {
+  bytes call_id = 1;
+  string reason = 2;     // "kicked", "ended", "idle", "full", "not found"
+}
+
+// Opaque pairwise E2E payload between two participants (relayed as is).
+message CallSignal {
+  bytes call_id = 1;
+  uint32 from_sender = 2;  // set by the server
+  uint32 to_sender = 3;
+  bytes payload = 4;
+}
+
+// The media node changed (failover / better node): rebind there.
+message CallMediaUpdate {
+  bytes call_id = 1;
+  CallMedia media = 2;
+}
+
+// A participant lost the media node: the server picks another one.
+message CallNodeDown {
+  bytes call_id = 1;
+  uint32 node_id = 2;
+}

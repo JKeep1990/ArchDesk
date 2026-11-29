@@ -1,0 +1,392 @@
+// ArchDesk peer protocol: control messages carried inside the E2E tunnel on
+// channel 0 (ARCHITECTURE §6.2). Media (video frames) uses a fixed binary
+// header on channel 1 and is NOT protobuf. Same evolution rules as
+// signaling.proto.
+syntax = "proto3";
+
+package archdesk.peer;
+
+message ProtoVersion {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+message PeerMessage {
+  oneof body {
+    PeerHello hello = 1;
+    PakeMsg pake_msg = 2;
+    PakeConfirm pake_confirm = 3;
+    ConsentPending consent_pending = 4;
+    SessionAccepted session_accepted = 5;
+    SessionRejected session_rejected = 6;
+    VideoConfig video_config = 10;
+    KeyframeRequest keyframe_request = 11;
+    Feedback feedback = 12;
+    QualitySettings quality_settings = 13;
+    StreamPause stream_pause = 14;
+    StreamResume stream_resume = 15;
+    CursorShape cursor_shape = 20;
+    CursorPos cursor_pos = 21;
+    MouseEvent mouse_event = 22;
+    KeyEvent key_event = 23;
+    SelectMonitor select_monitor = 24;
+    SpecialKey special_key = 25;
+    ChannelOpen channel_open = 30;
+    Bye bye = 31;
+    CaptureState capture_state = 40;   // 1.3
+    // 1.4: chat, clipboard, files (capabilities chat.v1, clipboard.v1, files.v1)
+    ChatMessage chat = 50;
+    ClipOffer clip_offer = 51;
+    ClipRequest clip_request = 52;
+    FsRequest fs_request = 53;
+    FsReply fs_reply = 54;
+    FileOpen file_open = 55;
+    FileChunk file_chunk = 56;
+    FileDone file_done = 57;
+    FileAck file_ack = 58;
+    FileError file_error = 59;
+    // 1.5: direct-path upgrade (ARCHITECTURE §4.1): fresh candidates, NAT behaviour, punch timing.
+    PathOffer path_offer = 60;
+    // 1.6: audio (capabilities audio.out.opus.v1, audio.in.opus.v1).
+    AudioControl audio_control = 61;
+    AudioState audio_state = 62;
+  }
+}
+
+// ---- 1.6: audio (ARCHITECTURE §7.2) ----
+// Opus packets travel on their own unreliable inner channel (9), never in
+// control: `[9][stream|flags u8][seq u16][ts u32 @48 kHz][send_ms u32][opus]`,
+// stream 0 = host speakers -> controller, 1 = controller microphone -> host,
+// flag 0x80 = first packet after silence.
+
+// Controller -> host: what the controller wants (sent on every change).
+message AudioControl {
+  bool speaker = 1;        // send the host's sound
+  bool mic = 2;            // the controller's microphone is on (it sends stream 1)
+  uint32 bitrate_kbps = 3; // Opus bitrate for the host sound (24..128, 0 = default)
+}
+
+// Host -> controller: what the host does (sent on every change).
+message AudioState {
+  bool speaker = 1;          // host sound is being captured and sent
+  bool speaker_allowed = 2;  // host policy permits sending its sound
+  bool mic_allowed = 3;      // host accepts (plays) the controller's microphone
+  bool mic_playing = 4;      // ... and plays it now
+  string note = 5;           // device problem, e.g. "no audio device"
+}
+
+// NAT behaviour learned from binding requests to two server ports.
+message NatInfo {
+  enum Mapping {
+    MAPPING_UNKNOWN = 0;
+    MAPPING_OPEN = 1;                  // public address, no NAT
+    MAPPING_ENDPOINT_INDEPENDENT = 2;  // same public port towards every destination
+    MAPPING_ENDPOINT_DEPENDENT = 3;    // "symmetric": a new port per destination
+    MAPPING_NO_UDP = 4;                // no binding response at all
+  }
+  enum Filtering {
+    FILTERING_UNKNOWN = 0;
+    FILTERING_OPEN = 1;                // reply from the other server port arrived
+    FILTERING_PORT_DEPENDENT = 2;      // only the exact destination may answer
+  }
+  Mapping mapping = 1;
+  Filtering filtering = 2;
+  sint32 port_delta = 3;               // mapped(port 2) - mapped(port 1)
+  bool port_preserved = 4;
+  bool ipv6 = 5;
+  repeated uint32 mapped_ports = 6;    // observed public ports (prediction base)
+}
+
+// Sent over the tunnel (relay path) to start/restart connectivity checks.
+// Both sides start their probe burst `punch_in_ms` after the offer was sent
+// (the receiver subtracts half the RTT).
+message PathOffer {
+  uint32 round = 1;
+  repeated string candidates = 2;      // "ip:port": host, IPv6 global, srflx
+  NatInfo nat = 3;
+  uint32 punch_in_ms = 4;
+  bool reply = 5;                      // true = answer to the peer's offer
+}
+
+message Screen {
+  uint32 index = 1;
+  int32 x = 2;
+  int32 y = 3;
+  uint32 width = 4;
+  uint32 height = 5;
+  uint32 dpi = 6;
+  bool primary = 7;
+  string name = 8;
+}
+
+message PeerHello {
+  ProtoVersion proto_ver = 1;
+  // Capability strings, e.g. "video.h264", "video.tile", "input.v1".
+  repeated string caps = 2;
+  repeated Screen screens = 3;
+  string client_ver = 4;
+  bytes device_salt = 5;
+}
+
+message PakeMsg { bytes msg = 1; }
+message PakeConfirm { bytes mac = 1; }
+message ConsentPending { uint32 timeout_ms = 1; }
+
+message SessionAccepted {
+  repeated string granted_caps = 1;
+}
+
+message SessionRejected {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    DECLINED = 1;
+    TIMEOUT = 2;
+    BAD_PASSWORD = 3;
+    LOCKED_OUT = 4;
+    INCOMPATIBLE_VERSION = 5;
+  }
+  Reason reason = 1;
+  uint32 retry_after_ms = 2;
+}
+
+enum Codec {
+  CODEC_UNSPECIFIED = 0;
+  H264 = 1;
+  TILE = 2;
+}
+
+message VideoConfig {
+  Codec codec = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  uint32 fps = 4;
+}
+
+message KeyframeRequest {}
+
+message Feedback {
+  // Receiver report every ~50 ms (ARCHITECTURE §4.4).
+  uint64 highest_pkt = 1;
+  uint32 received = 2;
+  uint32 lost = 3;
+  repeated sint32 arrival_delta_us = 4;
+}
+
+message QualitySettings {
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    AUTO = 1;
+    SPEED = 2;
+    BALANCE = 3;
+    QUALITY = 4;
+    MANUAL = 5;
+  }
+  Mode mode = 1;
+  uint32 bitrate_kbps = 2;
+  uint32 fps = 3;
+  uint32 scale_percent = 4;
+  Codec codec = 5;
+}
+
+message StreamPause {}
+message StreamResume {}
+
+message CursorShape {
+  uint64 shape_id = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  int32 hot_x = 4;
+  int32 hot_y = 5;
+  // Premultiplied BGRA, width*height*4 bytes (zstd may be applied by the sender).
+  bytes bgra = 6;
+}
+
+message CursorPos {
+  // Normalized to 0..65535 over the shared screen.
+  uint32 x = 1;
+  uint32 y = 2;
+  bool visible = 3;
+  uint64 shape_id = 4;
+}
+
+message MouseEvent {
+  uint32 x = 1;
+  uint32 y = 2;
+  uint32 buttons = 3;
+  sint32 wheel = 4;
+  sint32 hwheel = 5;
+}
+
+message KeyEvent {
+  uint32 scancode = 1;
+  // bit0: key up, bit1: extended key.
+  uint32 flags = 2;
+}
+
+message SelectMonitor { uint32 index = 1; }
+
+message SpecialKey {
+  enum Key {
+    KEY_UNSPECIFIED = 0;
+    CTRL_ALT_DEL = 1;
+    WIN = 2;
+    ALT_TAB = 3;
+    PRINT_SCREEN = 4;
+  }
+  Key key = 1;
+}
+
+message ChannelOpen {
+  string feature = 1;
+  uint32 chan = 2;
+}
+
+// 1.3: host screen-capture state, so the controller can show why there is no image.
+message CaptureState {
+  enum State {
+    OK = 0;
+    STARTING = 1;
+    BLANK = 2;            // only black frames (RDP minimized/disconnected, display off)
+    SECURE_DESKTOP = 3;   // lock screen / UAC prompt: not capturable without the service (M5)
+    UNAVAILABLE = 4;      // no capture possible (session 0, error)
+  }
+  State state = 1;
+  string message = 2;
+  string backend = 3;   // "dxgi" | "gdi"
+}
+
+message Bye {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    USER = 1;
+    HOST_DISCONNECT = 2;
+    TIMEOUT = 3;
+    ERROR = 4;
+    REVOKED = 5;
+  }
+  Reason reason = 1;
+}
+
+// ---- 1.4: chat, clipboard, files (ARCHITECTURE §7.2) ----
+// Control channel: ChatMessage, ClipOffer, ClipRequest, FsRequest, FsReply, FileAck, FileError.
+// Bulk channel (reliable, lower priority than video/input): FileOpen, FileChunk, FileDone.
+
+message ChatMessage {
+  uint64 id = 1;
+  uint64 ts_ms = 2;
+  string text = 3;     // <= 4 KiB
+  bool typing = 4;     // 1.7: the sender is typing (text empty; not a message)
+}
+
+enum ClipKind {
+  CLIP_NONE = 0;
+  CLIP_TEXT = 1;       // UTF-8 (converted from/to CF_UNICODETEXT)
+  CLIP_IMAGE = 2;      // CF_DIB bytes
+  CLIP_FILES = 3;      // files/folders (CF_HDROP), streamed on paste
+  CLIP_RTF = 4;        // "Rich Text Format" bytes (proto 1.10, cap clipboard.rich.v1)
+  CLIP_HTML = 5;       // "HTML Format" (CF_HTML, UTF-8) bytes
+}
+
+// "The clipboard changed": nothing but metadata is sent until the other side pastes.
+message ClipOffer {
+  uint64 seq = 1;
+  repeated ClipKind kinds = 2;
+  uint64 size = 3;
+  repeated FsEntry files = 4;   // top-level names for CLIP_FILES
+}
+
+// Paste on the receiving side: stream offer `seq` as transfer `xfer_id`.
+message ClipRequest {
+  uint64 seq = 1;
+  ClipKind kind = 2;
+  uint64 xfer_id = 3;
+}
+
+message FsEntry {
+  string name = 1;
+  bool dir = 2;
+  uint64 size = 3;
+  uint64 mtime = 4;    // unix ms
+  // 1.7 additions (older peers leave them empty):
+  string path = 5;     // PLACES: full path of the known folder
+  string label = 6;    // DRIVES: volume label
+  uint32 kind = 7;     // PLACES: FsPlace; DRIVES: GetDriveType (2 removable, 3 fixed, 4 network, 5 optical)
+  uint64 free = 8;     // DRIVES: free bytes (size = total bytes)
+}
+
+enum Conflict {
+  CONFLICT_RENAME = 0;   // "name (2).ext"
+  CONFLICT_SKIP = 1;
+  CONFLICT_OVERWRITE = 2;
+}
+
+message FsRequest {
+  enum Op {
+    OP_NONE = 0;
+    LIST = 1;      // path
+    DRIVES = 2;
+    HOME = 3;
+    MKDIR = 4;     // path
+    RENAME = 5;    // path -> path2
+    DELETE = 6;    // path (recursive for folders)
+    GET = 7;       // send `path` (file or folder) as transfer `xfer_id`
+    PLACES = 8;    // known folders of the logged-on user (1.7); older hosts reply with an error
+  }
+  uint64 id = 1;
+  Op op = 2;
+  string path = 3;
+  string path2 = 4;
+  uint64 xfer_id = 5;
+}
+
+message FsReply {
+  uint64 id = 1;
+  string path = 2;
+  repeated FsEntry entries = 3;
+  bool more = 4;       // listing continues in the next reply
+  string error = 5;
+}
+
+message FileOpen {
+  uint64 xfer_id = 1;
+  uint32 file_no = 2;
+  string rel_path = 3; // relative, '/'-separated; never absolute, no ".."
+  uint64 size = 4;
+  uint64 mtime = 5;
+  bool dir = 6;
+  string dest_dir = 7; // uploads: absolute directory on the receiver
+  Conflict conflict = 8;
+  uint32 purpose = 9;  // 0 file, 1 clip text, 2 clip image, 3 clip files
+}
+
+message FileChunk {
+  uint64 xfer_id = 1;
+  uint32 file_no = 2;
+  uint64 offset = 3;
+  bytes data = 4;
+}
+
+message FileDone {
+  uint64 xfer_id = 1;
+  uint32 file_no = 2;
+  uint32 crc32 = 3;
+  bool last = 4;       // no more files in this transfer
+  // 1.13 optional strong verify (sender `[files] strong_verify`): BLAKE3 of
+  // the whole file (32 bytes); receivers that know it check it as well as
+  // the CRC, older ones ignore it.
+  bytes blake3 = 5;
+}
+
+message FileAck {
+  uint64 xfer_id = 1;
+  uint32 file_no = 2;
+  uint64 offset = 3;   // receiver already has [0, offset): sender may skip ahead (resume)
+  bool skipped = 4;    // conflict policy "skip"
+  bool done = 5;       // file stored and verified
+}
+
+message FileError {
+  uint64 xfer_id = 1;
+  string reason = 2;
+  bool fatal = 3;      // the whole transfer stops
+}

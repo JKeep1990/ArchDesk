@@ -1,0 +1,18 @@
+# Dependency updates: weekly PRs for Rust crates and GitHub Actions.
+# After a Cargo.lock change, regenerate THIRD-PARTY-NOTICES.txt
+# (tools/gen-third-party.ps1); build.ps1 warns while it is stale.
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

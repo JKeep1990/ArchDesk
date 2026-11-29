@@ -1,0 +1,81 @@
+# ArchDesk CI (ROADMAP "build and CI"). Same steps as build.ps1.
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+
+# Public repository: the workflow only needs to read the code.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # GitHub runners are small shared 2-core VMs: tests run one at a time per
+  # test binary (build.ps1 and the Linux job pass --test-threads=1), so the
+  # timing-sensitive session tests get the CPU they need. Tests are unchanged.
+
+# Third-party actions are pinned to full commit SHAs (the tag is in the
+# comment). The SHAs are the ones GitHub resolved for these tags in the
+# 2026-10-28 run log ("Download action repository ... (SHA: ...)").
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Toolchain
+        run: rustup show
+      - name: Install cargo-deny
+        run: cargo install --locked cargo-deny
+      - name: build.ps1 (fmt, clippy, tests, release, dependency check, size gate, deny)
+        shell: pwsh
+        run: ./build.ps1 -SkipLinux
+      - name: SHA-256 of the unsigned client
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist/ArchDesk.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  ArchDesk.exe" | Set-Content -Encoding ascii dist/ArchDesk.exe.sha256
+          Get-Content dist/ArchDesk.exe.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArchDesk-windows-unsigned
+          if-no-files-found: error
+          path: |
+            dist/ArchDesk.exe
+            dist/ArchDesk.exe.sha256
+
+  linux-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Toolchain + musl target
+        run: |
+          rustup show
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Tests (portable crates + server)
+        run: cargo test -p archdesk-proto -p archdesk-config -p archdesk-media-win -p archdesk-server -- --test-threads=1
+      - name: Static server binary
+        shell: bash
+        run: |
+          cargo build --release -p archdesk-server --target x86_64-unknown-linux-musl
+          f=target/x86_64-unknown-linux-musl/release/archdesk-server
+          file "$f"
+          # Static = no program interpreter and no NEEDED shared libraries
+          # (holds for plain static and static-pie; ldd wording varies).
+          hdr=$(readelf -lW "$f")
+          dyn=$(readelf -dW "$f")
+          case "$hdr" in *INTERP*) echo "::error::$f has a program interpreter (dynamic)"; exit 1;; esac
+          case "$dyn" in *"(NEEDED)"*) echo "::error::$f needs shared libraries:"; echo "$dyn"; exit 1;; esac
+          echo "static: no INTERP, no NEEDED"
+          ls -l "$f"
+          (cd "$(dirname "$f")" && sha256sum archdesk-server > archdesk-server.sha256 && cat archdesk-server.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-server
+          if-no-files-found: error
+          path: |
+            target/x86_64-unknown-linux-musl/release/archdesk-server
+            target/x86_64-unknown-linux-musl/release/archdesk-server.sha256

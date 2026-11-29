@@ -1,0 +1,203 @@
+# archdesk-server configuration (M3: IDs + signaling). Copy to /etc/archdesk/archdesk-server.toml.
+# Every key is optional; unknown keys are rejected (typo protection).
+# Environment overrides: ARCHDESK_LISTEN, ARCHDESK_LOG_LEVEL, ARCHDESK_MAX_CONNECTIONS,
+# ARCHDESK_WORKER_THREADS, ARCHDESK_DATABASE.
+# Check a file with: archdesk-server --config <file> --check-config
+
+# HTTP/WS listener behind nginx (location /archdesk/ -> http://127.0.0.1:8950/).
+# Routes: /ws (signaling WebSocket), /api/v1/register, /api/v1/version, /healthz.
+listen = "127.0.0.1:8950"
+# Must stay false in production: the public entry point is nginx.
+allow_non_loopback = false
+# The host is shared and heavily loaded: keep the runtime small.
+worker_threads = 2
+# Hard cap on open TCP connections incl. WebSockets (excess clients wait in the kernel backlog).
+max_connections = 4096
+request_timeout_secs = 10
+# Same as nginx client_max_body_size 64k.
+max_body_bytes = 65536
+shutdown_grace_secs = 10
+log_level = "info"
+
+# Device registry (redb, pure Rust; created on first start). The directory must be
+# writable by the service user (installer: /var/lib/archdesk, ReadWritePaths).
+database = "/var/lib/archdesk/archdesk.redb"
+# Prometheus /metrics, loopback only (read via SSH tunnel). "" disables it.
+admin_listen = "127.0.0.1:8951"
+# Real client IP from nginx: X-Real-IP, else the last X-Forwarded-For entry; trusted only
+# when the TCP peer is 127.0.0.1/::1 AND the request carries X-ArchDesk-Proxy equal to the
+# secret in proxy_secret_file (other local processes cannot pick their client IP).
+# true needs that file (>= 32 chars; install_server.sh creates it, 0640 root:archdesk, and
+# puts the header into the nginx snippet); without it the server refuses to start.
+# false: no proxy in front, the socket peer is the client.
+trust_proxy_headers = true
+proxy_secret_file = "/etc/archdesk/proxy.secret"
+# Registration proof of work (leading zero bits of SHA-256). 20 ~ 1 s on a weak CPU.
+pow_bits = 20
+# "open": anyone may register a new ID (rate-limited per IP). "closed": only keys
+# already registered get their ID back; add devices with (server stopped)
+#   archdesk-server --config <this file> --admin-add-device --to-key <ed25519 hex> --to-x25519 <hex>
+# (keys from `ArchDesk.exe --show-identity`). A private server should be "closed".
+registration = "open"
+# Signaling keepalive (ARCHITECTURE 4.5): clients ping every 25 s; silent sockets close after 65 s.
+heartbeat_secs = 25
+idle_timeout_secs = 65
+auth_timeout_secs = 10
+# Resume token + mailbox lifetime after a dropped WebSocket (M4N fast reconnect).
+resume_ttl_secs = 60
+pending_session_ttl_secs = 45
+session_ttl_secs = 43200
+# Relay-node health (primary with [[nodes]]): every node gets a UDP load probe each
+# node_probe_secs (a miss is retried once ~1.5 s later in the same cycle). A node is
+# down - Telegram alert, dropped from new sessions / re-allocations / calls - only after
+# missed cycles covering node_down_after_secs; one lost probe changes nothing.
+node_probe_secs = 30
+node_down_after_secs = 120
+
+[limits]
+register_per_ip_per_hour = 5
+register_burst = 5
+register_attempts_per_ip_per_min = 30
+# GET /api/v1/register (PoW difficulty query) per IP (IPv6 /64); 429 + Retry-After over it.
+register_params_per_ip_per_min = 30
+ws_connects_per_ip_per_min = 30
+ws_connects_burst = 20
+# CGNAT puts many users behind one IP: keep generous.
+ws_per_ip = 64
+max_online = 20000
+connect_per_source_per_min = 10
+connect_per_target_per_min = 30
+connect_burst = 5
+msgs_per_sec = 20
+msgs_burst = 60
+pending_per_device = 4
+sessions_per_device = 16
+# Unanswered incoming requests per device (more get "busy"); answered sessions do not count.
+pending_per_target = 8
+# WebSockets that have not finished the login, server-wide.
+max_pending_logins = 512
+
+# Relay (ARCHITECTURE 4.2): UDP rendezvous/relay + WebSocket relay at /archdesk/relay/<token>.
+# The UDP port must be open in the cloud firewall / security group (inbound UDP 8953 and 8954).
+[relay]
+udp_listen = "0.0.0.0:8953"
+# What clients send UDP to; "" = the signaling host name (from wss://<host>/archdesk/ws), port 8953.
+# Set it explicitly if that name does not resolve to this machine, e.g. "203.0.113.10:8953".
+public_addr = ""
+total_mbps = 50
+session_mbps = 8
+max_sessions = 10
+idle_timeout_secs = 60
+# Active relay allocations per device (controller or host; 0 = no limit) and the
+# hard lifetime of one allocation (the client re-allocates; 0 = none).
+max_sessions_per_device = 3
+max_session_secs = 43200
+# Refuse plain token-only UDP binds on this server's relay (audit A14): current clients
+# always prove the bind key. Turn on once no clients older than protocol 1.8 remain.
+require_bind_auth = false
+# Second UDP port that only answers binding requests (NAT type detection, ARCHITECTURE 4.1).
+# Clients assume <relay port + 1> (RelayInfo.probe_port tells them otherwise). Must be
+# reachable like 8953: open inbound UDP 8954 in the cloud firewall. "" disables it.
+probe_listen = "0.0.0.0:8954"
+# Binding requests per source IP (IPv6 per /64), both ports together; replies are never
+# larger than requests (no amplification).
+probe_per_ip_per_sec = 20
+probe_burst = 60
+# Calls (1.11) on this server's own relay: how many at once and the per-sender cap.
+max_calls = 20
+call_kbps = 1500
+# --- Relay nodes (protocol 1.9) --------------------------------------------------
+# This server is the primary (directory + signaling + its own relay = node 0).
+# role = "primary"
+[node]
+id = 0
+name = "main"
+region = ""
+
+# Relay-only nodes this primary hands out. Generate the shared secret ON THE
+# PRIMARY with `archdesk-server --gen-node-secret 1`; put the same value into the
+# node's /etc/archdesk/relay.toml ([node] secrets = ["1:<hex>"]). Clients measure
+# every node (RTT + load) and each session uses the lowest sum of both peers'
+# RTT x load penalty; a busy nearby node loses to an idle farther one.
+# [[nodes]]
+# id = 1
+# name = "node-1"
+# region = ""
+# udp_addr = "198.51.100.20:8953"
+# probe_addr = "198.51.100.20:8954"
+# max_sessions = 4
+# total_mbps = 20
+# session_mbps = 6
+# key_id = 1
+# secret = "<64 hex chars from --gen-node-secret>"
+# Per-sender call cap on that node (kbit/s); match its relay.toml call_kbps; 0 = no calls there.
+# call_kbps = 800
+
+# --- Anti-abuse (protocol 1.16) -----------------------------------------------------
+# Registration stays open; abuse is contained by caps, adaptive PoW, per-owner relay /
+# call quotas by reputation tier, graduated scoring and temporary bans (persisted in the
+# database). An "owner" is the hardware-hint cluster of a device (clients send a salted
+# hash of the machine GUID; a soft, spoofable signal) or, without a hint, the device.
+# Tier arrays are [new, normal, trusted]. Admin: --admin-abuse-list, --admin-ban,
+# --admin-unban, --admin-allow, --admin-unallow (work while the server runs).
+[abuse]
+enabled = true
+register_per_hw_per_hour = 3
+register_per_hw_per_day = 10
+# Per IP (IPv6 /64); the hourly cap is limits.register_per_ip_per_hour. Clients
+# without a hint get half of the per-IP caps.
+register_per_ip_per_day = 20
+# Per IPv4 /24 and IPv6 /48: shared by CGNAT users, keep generous.
+register_per_net_per_hour = 30
+register_per_net_per_day = 120
+# PoW = pow_bits + up to this many bits (repeat registrations, global load,
+# no hint, throttled source). 0 = fixed difficulty.
+pow_max_extra_bits = 6
+global_registrations_per_10min = 60
+normal_after_hours = 24
+trusted_after_days = 30
+relay_sessions_per_owner = [2, 4, 8]
+relay_sessions_per_net = 24
+relay_mbps_share_pct = [25, 50, 75]
+relay_session_secs = [14400, 43200, 43200]
+calls_per_owner = [2, 4, 8]
+# Scores halve every half_life_secs; points to a whole subnet are divided by
+# net_score_divisor (one actor behind CGNAT must not ban the /24).
+throttle_score = 10
+ban_score = 20
+half_life_secs = 3600
+net_score_divisor = 4
+# First automatic ban; doubles per repeat up to ban_max_secs.
+ban_secs = 3600
+ban_max_secs = 604800
+devices_per_hw = 5
+devices_per_ip = 64
+idle_relay_secs = 14400
+# Keys (IPs, subnets, hints) with counters / scores in memory. Low-score entries are evicted
+# first; current registration counters and active bans never are. When the
+# table is full of those, new registrations from unknown keys get 429 (fail closed,
+# metric archdesk_abuse_refused_total{reason="table_full"}).
+max_tracked_keys = 50000
+
+# --- Telegram alerts ----------------------------------------------------------------
+# Disabled while telegram_chat_id is empty. The bot token is NEVER put here: write it
+# alone into its own file (chmod 0640, owner root, group archdesk). https:// goes
+# through the system curl (install it); test with: archdesk-server --config <file> --alerts-test
+# With telegram_chat_id set, the token file must exist and hold the token: a missing,
+# empty or invalid file is a configuration error (the server refuses to start and
+# --check-config fails, naming alerts.telegram_bot_token_file).
+# [alerts]
+# telegram_chat_id = "<chat id, e.g. -100...>"
+# telegram_bot_token_file = "/etc/archdesk/telegram-token"
+# https:// to any host; http:// (no TLS) only to a loopback host (127.0.0.0/8, [::1],
+# localhost), e.g. a local TLS proxy. Anything else is a configuration error.
+# api_base = "https://api.telegram.org"
+# max_per_min = 6
+# dedup_secs = 600
+# UTC hour of the daily summary (24 = off).
+# daily_summary_hour_utc = 6
+# label = ""
+# Relay node still down: repeat the alert this often (0 = once). No new "down" this
+# soon after an "up again" (flapping); "up again" only follows a sent "down".
+# node_realert_secs = 1800
+# node_flap_cooldown_secs = 600

@@ -1,0 +1,20 @@
+ArchDesk licensing
+==================
+
+This repository contains two licences (SPDX identifiers in each Cargo.toml):
+
+  apps/archdesk-server/          AGPL-3.0-only   (signaling / relay server)
+  everything else                Apache-2.0      (client, libraries, tools, docs)
+
+- Apache License, Version 2.0: see LICENSE-APACHE
+  (https://www.apache.org/licenses/LICENSE-2.0)
+- GNU Affero General Public License, version 3: see apps/archdesk-server/LICENSE
+  (https://www.gnu.org/licenses/agpl-3.0.txt)
+
+The client and its libraries do not link the server crate (it is only a
+dev-dependency of some test suites), so binaries of the client are covered by
+Apache-2.0 alone. If you run a modified server for other people over a
+network, the AGPL requires you to offer them its source.
+
+Copyright the ArchDesk authors. Notices: NOTICE; third-party crates and their
+licence texts: THIRD-PARTY-NOTICES.txt.

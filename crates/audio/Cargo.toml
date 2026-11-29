@@ -1,0 +1,16 @@
+[package]
+name = "archdesk-audio"
+description = "ArchDesk audio: Opus encode/decode (pure Rust), resampling/downmix to 48 kHz, adaptive jitter buffer with loss concealment, capture worker, device traits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+tracing.workspace = true
+# Pure-Rust Opus (RFC 6716) encoder + decoder: no C toolchain, no FFI, no build script.
+rusty-opus = "1.0.1"
+
+[lints]
+workspace = true

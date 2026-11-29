@@ -1,0 +1,80 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/proto",
+    "crates/audio",
+    "crates/config",
+    "crates/media-win",
+    "crates/session",
+    "crates/calls",
+    "apps/archdesk",
+    "apps/archdesk-server",
+]
+default-members = [
+    "crates/proto",
+    "crates/audio",
+    "crates/config",
+    "crates/media-win",
+    "crates/session",
+    "crates/calls",
+    "apps/archdesk",
+    "apps/archdesk-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+# Client, libraries and tools: Apache-2.0. The server crate overrides this
+# with AGPL-3.0-only (apps/archdesk-server/Cargo.toml). See LICENSE.
+license = "Apache-2.0"
+
+[workspace.dependencies]
+archdesk-proto = { path = "crates/proto" }
+archdesk-config = { path = "crates/config" }
+archdesk-audio = { path = "crates/audio" }
+archdesk-media-win = { path = "crates/media-win" }
+archdesk-session = { path = "crates/session" }
+archdesk-calls = { path = "crates/calls" }
+
+prost = { version = "0.14", default-features = false, features = ["std", "derive"] }
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+toml = { version = "0.9", default-features = false, features = ["std", "parse", "display", "serde"] }
+tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter"] }
+getrandom = "0.3"
+zstd = { version = "0.13.5", default-features = false }
+sha2 = { version = "0.10", default-features = false, features = ["std"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast", "zeroize"] }
+x25519-dalek = { version = "2", default-features = false, features = ["zeroize"] }
+# Pure-Rust embedded store for the server (no C toolchain for the musl target; see ROADMAP M3 deviations).
+redb = "2"
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+# Size/latency-oriented release profile (ROADMAP M0, ARCHITECTURE §0: 3-6 MB exe, static CRT, no UPX).
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false
+
+# Opus (pure Rust, M8): size over speed. -300 KB; encode+decode of 48 kHz
+# stereo still costs ~0.4% of one core (measured: 10 s of audio in ~41 ms).
+[profile.release.package.rusty-opus]
+opt-level = "s"
+
+# Keep build scripts / proc-macros fast even in release.
+[profile.release.build-override]
+opt-level = 0
+codegen-units = 16

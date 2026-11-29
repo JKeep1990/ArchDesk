@@ -1,0 +1,107 @@
+[package]
+name = "archdesk"
+description = "ArchDesk remote desktop client (ArchDesk.exe)"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "ArchDesk"
+path = "src/main.rs"
+
+[dependencies]
+archdesk-proto.workspace = true
+archdesk-config.workspace = true
+archdesk-media-win.workspace = true
+archdesk-session.workspace = true
+archdesk-audio.workspace = true
+archdesk-calls.workspace = true
+tracing.workspace = true
+prost.workspace = true
+getrandom.workspace = true
+ed25519-dalek.workspace = true
+x25519-dalek.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Networking_WinSock",
+    "Wdk_System_SystemServices",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Environment",
+    "Win32_System_EventLog",
+    "Win32_System_Kernel",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_Shutdown",
+    "Win32_System_Threading",
+    "Win32_System_Console",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Ole",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# COM objects (#[implement]) for OLE drag & drop; already in the tree via `windows`.
+[target.'cfg(windows)'.dependencies.windows-core]
+version = "0.62"
+
+# UI rendering (Direct2D/DirectWrite) and PNG snapshots (WIC); system DLLs only.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_UI_Shell",
+]
+
+[target.'cfg(windows)'.dependencies.windows-numerics]
+version = "0.3"
+
+[dev-dependencies]
+# In-process server for the client <-> server loopback test.
+archdesk-server = { path = "../archdesk-server" }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[lints]
+workspace = true

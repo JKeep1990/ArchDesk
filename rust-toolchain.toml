@@ -1,0 +1,11 @@
+# Toolchain pin (ROADMAP M0). The workspace MSRV is pinned in Cargo.toml
+# (`rust-version = "1.99"`). `channel = "stable"` is used instead of "1.99.0"
+# so that rustup does not silently download a second, identically-versioned
+# toolchain on machines that already have stable 1.99 installed.
+# The musl target for the Linux server is added explicitly by the build
+# machine owner (`rustup target add x86_64-unknown-linux-musl`), see build.ps1.
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-pc-windows-msvc"]
+profile = "minimal"

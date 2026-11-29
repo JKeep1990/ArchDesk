@@ -1,0 +1,48 @@
+# cargo-deny configuration (ROADMAP M0: licences / vulnerabilities in CI).
+# Run: cargo deny check
+
+[graph]
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-musl"]
+
+[advisories]
+# Any RustSec advisory (vulnerability, unmaintained, unsound, yanked) fails the build
+# (vulnerabilities always fail in cargo-deny >= 0.16; these make the rest explicit).
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unicode-3.0",
+]
+# ISC and BSL-1.0 were dropped (2026-11-13): no dependency uses them any more and
+# cargo-deny warned about unmatched allowances. Re-add only with a dependency that needs it.
+confidence-threshold = 0.9
+
+[licenses.private]
+# Workspace crates are `publish = false`.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies (`{ path = ... }`, no version) between the
+# private `publish = false` crates are not wildcards from a registry.
+allow-wildcard-paths = true
+# Keep the client lean: no TLS stacks in the exe (WSS goes through WinHTTP/SChannel).
+deny = [
+    { crate = "openssl" },
+    { crate = "openssl-sys" },
+    { crate = "native-tls" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

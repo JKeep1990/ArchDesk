@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="meta.title">ArchDesk — удалённый доступ к компьютеру с Windows</title>
+  <meta name="description" content="Один переносимый файл ArchDesk.exe: подключение по ID и паролю, сквозное шифрование, передача файлов, звонки и постоянный доступ. Windows 10/11." data-i18n-attr="content:meta.description">
+  <meta name="theme-color" content="#0B0E18">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ArchDesk" data-i18n-skip>
+  <meta property="og:title" content="ArchDesk — удалённый доступ к компьютеру с Windows" data-i18n-attr="content:meta.title">
+  <meta property="og:description" content="Один переносимый файл ArchDesk.exe: подключение по ID и паролю, сквозное шифрование, передача файлов, звонки и постоянный доступ. Windows 10/11." data-i18n-attr="content:meta.description">
+  <meta property="og:locale" content="ru_RU" data-i18n-skip data-og-locale>
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script src="assets/js/i18n.js" defer></script>
+  <script src="assets/js/app.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main" data-i18n="skip">Перейти к содержимому</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="ArchDesk — в начало страницы" data-i18n-attr="aria-label:brand.home">
+        <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="logo-grad-h" gradientUnits="userSpaceOnUse" x1="10" y1="18" x2="20" y2="8">
+              <stop offset="0" stop-color="#4F78FF"/>
+              <stop offset="1" stop-color="#5B4FFF"/>
+            </linearGradient>
+          </defs>
+          <rect x="3" y="4.5" width="26" height="18.5" rx="4" style="fill:var(--c-surface);stroke:var(--c-control-hover)" stroke-width="1.5"/>
+          <path d="M11.5 28h9M16 23v5" style="stroke:var(--c-text3)" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+          <path d="M11 17.5l8-8m0 0h-5.5m5.5 0V15" stroke="url(#logo-grad-h)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        </svg>
+        <span data-i18n-skip>ArchDesk</span>
+      </a>
+
+      <nav class="nav" aria-label="Основная навигация" data-i18n-attr="aria-label:nav.label">
+        <ul class="nav-list">
+          <li><a href="#features" data-i18n="nav.features">Возможности</a></li>
+          <li><a href="#video" data-i18n="nav.video">Видео</a></li>
+          <li><a href="#security" data-i18n="nav.security">Безопасность</a></li>
+          <li><a href="#faq" data-i18n="nav.faq">Вопросы</a></li>
+        </ul>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Язык сайта" data-i18n-attr="aria-label:lang.group">
+          <button type="button" data-lang="ru" aria-pressed="true" aria-label="RU — русский" data-i18n-attr="aria-label:lang.ru"><span data-i18n-skip>RU</span></button>
+          <button type="button" data-lang="en" aria-pressed="false" aria-label="EN — английский" data-i18n-attr="aria-label:lang.en"><span data-i18n-skip>EN</span></button>
+        </div>
+        <a class="btn btn-primary btn-sm" href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip" data-download data-i18n="cta.header">Скачать</a>
+        <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Открыть меню" data-i18n-attr="aria-label:menu.open">
+          <svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-menu" id="mobile-menu" hidden>
+      <div class="container mobile-menu-inner">
+        <nav aria-label="Меню" data-i18n-attr="aria-label:nav.mobile">
+          <ul class="nav-list">
+            <li><a href="#features" data-i18n="nav.features">Возможности</a></li>
+            <li><a href="#video" data-i18n="nav.video">Видео</a></li>
+            <li><a href="#security" data-i18n="nav.security">Безопасность</a></li>
+            <li><a href="#faq" data-i18n="nav.faq">Вопросы</a></li>
+          </ul>
+        </nav>
+        <div class="mobile-menu-row">
+          <div class="lang-switch" role="group" aria-label="Язык сайта" data-i18n-attr="aria-label:lang.group">
+            <button type="button" data-lang="ru" aria-pressed="true" aria-label="RU — русский" data-i18n-attr="aria-label:lang.ru"><span data-i18n-skip>RU</span></button>
+            <button type="button" data-lang="en" aria-pressed="false" aria-label="EN — английский" data-i18n-attr="aria-label:lang.en"><span data-i18n-skip>EN</span></button>
+          </div>
+          <a class="btn btn-primary btn-sm" href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip" data-download data-i18n="cta.header">Скачать</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <!-- Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <span class="eyebrow" data-i18n="hero.eyebrow">Удалённый рабочий стол для Windows</span>
+          <h1 id="hero-title" data-i18n="hero.title">Безопасный удалённый доступ к компьютеру — в одном файле</h1>
+          <p class="hero-lead" data-i18n="hero.lead">Запустите ArchDesk.exe, сообщите ID и пароль — и вы на связи: помочь родным, зайти на домашний компьютер или присмотреть за своими машинами. Без установки и без учётной записи. Каждый сеанс зашифрован от устройства до устройства.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip" data-download>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+              <span data-i18n="hero.cta">Скачать для Windows</span>
+            </a>
+            <a class="btn btn-lg" href="#video">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M10 8.8v6.4l5-3.2z" fill="currentColor"/></svg>
+              <span data-i18n="hero.video">Смотреть видео</span>
+            </a>
+          </div>
+          <p class="release-meta">
+            <span data-i18n-skip>Windows 10/11</span><span class="dot" aria-hidden="true">·</span><span data-i18n-skip>x64</span><span class="dot" aria-hidden="true">·</span><span data-i18n="meta.size">ZIP, ~3 МБ</span><span class="dot" aria-hidden="true">·</span><span data-i18n-skip data-version>v0.2.0</span>
+            <a href="https://github.com/JKeep1990/ArchDesk/releases" data-releases data-i18n="meta.releases">Все выпуски на GitHub</a>
+            <a href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.exe" data-download-exe data-i18n="meta.exe">Только ArchDesk.exe — для обновления</a>
+          </p>
+        </div>
+        <figure class="hero-shot">
+          <div class="shot">
+            <img src="assets/img/ru/main.webp" data-src-ru="assets/img/ru/main.webp" data-src-en="assets/img/en/main.webp" width="1380" height="972" fetchpriority="high"
+              alt="Главное окно ArchDesk: ваш ID, временный пароль, форма подключения и адресная книга" data-i18n-attr="alt:hero.img">
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <!-- How it works -->
+    <section class="section" id="how" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section-head center">
+          <span class="eyebrow" data-i18n="how.eyebrow">Как это работает</span>
+          <h2 id="how-title" data-i18n="how.title">Три шага — и вы на связи</h2>
+        </div>
+        <ol class="steps">
+          <li class="step">
+            <span class="step-num" aria-hidden="true" data-i18n-skip>1</span>
+            <h3 data-i18n="how.1.title">Запустите файл</h3>
+            <p data-i18n="how.1.text">Скачайте архив, распакуйте папку и откройте ArchDesk.exe. Ничего не нужно устанавливать, регистрироваться тоже не нужно.</p>
+          </li>
+          <li class="step">
+            <span class="step-num" aria-hidden="true" data-i18n-skip>2</span>
+            <h3 data-i18n="how.2.title">Обменяйтесь ID и паролем</h3>
+            <p data-i18n="how.2.text">Сообщите партнёру свой 9-значный ID и временный пароль — или введите его данные, если подключаетесь вы.</p>
+            <span class="id-chip" aria-hidden="true" data-i18n-skip>123 456 789</span>
+          </li>
+          <li class="step">
+            <span class="step-num" aria-hidden="true" data-i18n-skip>3</span>
+            <h3 data-i18n="how.3.title">Партнёр нажимает «Разрешить»</h3>
+            <p data-i18n="how.3.text">На удалённом компьютере появится запрос: кто подключается и что хочет делать. Пока там не нажмут «Разрешить», сеанс не начнётся.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="nav.features">Возможности</span>
+          <h2 id="features-title" data-i18n="feat.title">Всё, что нужно для удалённой работы</h2>
+          <p data-i18n="feat.lead">Привычный набор инструментов удалённого доступа — в нативном приложении на Rust с интерфейсом на Win32 и Direct2D.</p>
+        </div>
+
+        <div class="features">
+          <article class="card">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+              </div>
+              <h3 data-i18n="f.connect.title">Подключение по ID</h3>
+              <p data-i18n="f.connect.text">У каждого компьютера есть 9-значный ID и временный пароль, который меняется одним нажатием. Введите ID и пароль партнёра — и подключайтесь. Нужно только посмотреть? Отметьте «Только просмотр».</p>
+            </div>
+            <div class="shot narrow">
+              <img src="assets/img/ru/connect.webp" data-src-ru="assets/img/ru/connect.webp" data-src-en="assets/img/en/connect.webp" width="444" height="548" loading="lazy" decoding="async"
+                alt="Панель с ID компьютера и временным паролем" data-i18n-attr="alt:f.connect.img">
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+              </div>
+              <h3 data-i18n="f.consent.title">Согласие и права</h3>
+              <p data-i18n="f.consent.text">Человек за компьютером видит, что именно у него просят: «Экран», «Мышь и клавиатура». Он может разрешить, отклонить или отметить «Всегда разрешать это устройство». Пока он не нажмёт кнопку, ничего не произойдёт.</p>
+            </div>
+            <div class="shot medium">
+              <img src="assets/img/ru/consent.webp" data-src-ru="assets/img/ru/consent.webp" data-src-en="assets/img/en/consent.webp" width="636" height="408" loading="lazy" decoding="async"
+                alt="Запрос на подключение с кнопками «Отклонить» и «Разрешить»" data-i18n-attr="alt:f.consent.img">
+            </div>
+          </article>
+
+          <article class="card card-wide">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+              </div>
+              <h3 data-i18n="f.session.title">Инструменты сеанса</h3>
+              <p data-i18n="f.session.text">Всё под рукой — на компактной панели поверх удалённого экрана.</p>
+              <ul class="ticks">
+                <li data-i18n="f.session.l1">Качество: Авто, Скорость, Баланс, Качество или вручную — с выбором частоты кадров и разрешения</li>
+                <li data-i18n="f.session.l2">Масштаб по окну, 100 % или с заполнением; переключение между мониторами</li>
+                <li data-i18n="f.session.l3">Системные сочетания: Ctrl+Shift+Esc, Win, Alt+Tab, Esc, а через службу — и Ctrl+Alt+Del</li>
+                <li data-i18n="f.session.l4">Звук удалённого компьютера; микрофон — по желанию, по умолчанию выключен</li>
+                <li data-i18n="f.session.l5">Чат, снимок экрана по F12, полноэкранный режим и задержка связи в реальном времени</li>
+              </ul>
+            </div>
+            <div class="shot">
+              <img src="assets/img/ru/session.webp" data-src-ru="assets/img/ru/session.webp" data-src-en="assets/img/en/session.webp" width="1680" height="1050" loading="lazy" decoding="async"
+                alt="Сеанс с панелью инструментов и открытым чатом" data-i18n-attr="alt:f.session.img">
+            </div>
+          </article>
+
+          <article class="card card-wide flip">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              </div>
+              <h3 data-i18n="f.files.title">Файлы</h3>
+              <p data-i18n="f.files.text">Двухпанельный файловый менеджер прямо в сеансе.</p>
+              <ul class="ticks">
+                <li data-i18n="f.files.l1">Перетаскивайте файлы из Проводника, а удалённые — прямо на свой рабочий стол</li>
+                <li data-i18n="f.files.l2">После обрыва связи передача продолжится с того же места; очередь с паузой, отменой и оставшимся временем</li>
+                <li data-i18n="f.files.l3">Если файл уже есть: спросить, пропустить, заменить или сохранить оба</li>
+                <li data-i18n="f.files.l4">Каждый файл сверяется по CRC-32, а при желании — ещё и по BLAKE3</li>
+              </ul>
+            </div>
+            <div class="shot">
+              <img src="assets/img/ru/files.webp" data-src-ru="assets/img/ru/files.webp" data-src-en="assets/img/en/files.webp" width="1500" height="960" loading="lazy" decoding="async"
+                alt="Файловый менеджер: этот и удалённый компьютер, внизу очередь передач" data-i18n-attr="alt:f.files.img">
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>
+              </div>
+              <h3 data-i18n="f.calls.title">Звонки</h3>
+              <p data-i18n="f.calls.text">Видеозвонки на несколько человек с показом экрана. Приглашайте собеседников прямо из адресной книги.</p>
+            </div>
+            <div class="shot">
+              <img src="assets/img/ru/calls.webp" data-src-ru="assets/img/ru/calls.webp" data-src-en="assets/img/en/calls.webp" width="1320" height="900" loading="lazy" decoding="async"
+                alt="Видеозвонок с четырьмя участниками" data-i18n-attr="alt:f.calls.img">
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M5 18a2 2 0 0 1 2-2h12"/><path d="M12 7.5l1 2 2.2.3-1.6 1.5.4 2.2-2-1-2 1 .4-2.2-1.6-1.5 2.2-.3z"/></svg>
+              </div>
+              <h3 data-i18n="f.book.title">Адресная книга</h3>
+              <p data-i18n="f.book.text">Избранное и недавние подключения, Ctrl+1…9 — быстрый вызов избранных. По желанию можно показывать контактам, что вы в сети.</p>
+            </div>
+            <div class="shot">
+              <img src="assets/img/ru/address-book.webp" data-src-ru="assets/img/ru/address-book.webp" data-src-en="assets/img/en/address-book.webp" width="920" height="356" loading="lazy" decoding="async"
+                alt="Адресная книга: избранное и отметки «известный ПК» и «ключ ПК изменился»" data-i18n-attr="alt:f.book.img">
+            </div>
+          </article>
+
+          <article class="card card-wide">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>
+              </div>
+              <h3 data-i18n="f.unattended.title">Постоянный доступ</h3>
+              <p data-i18n="f.unattended.text">Необязательная служба Windows с постоянным паролем — для своих компьютеров, за которыми никто не сидит.</p>
+              <ul class="ticks">
+                <li data-i18n="f.unattended.l1">Пускает только ваши доверенные устройства</li>
+                <li data-i18n="f.unattended.l2">Работает и на экране входа в Windows</li>
+                <li data-i18n="f.unattended.l3">Ctrl+Alt+Del — только если вы сами его включите</li>
+                <li data-i18n="f.unattended.l4">Каждое подключение записывается в журнал событий Windows</li>
+                <li data-i18n="f.unattended.l5">Блокировка после нескольких неверных паролей</li>
+              </ul>
+            </div>
+            <div class="shot">
+              <img src="assets/img/ru/unattended.webp" data-src-ru="assets/img/ru/unattended.webp" data-src-en="assets/img/en/unattended.webp" width="1140" height="840" loading="lazy" decoding="async"
+                alt="Настройки безопасности: постоянный пароль и служба постоянного доступа" data-i18n-attr="alt:f.unattended.img">
+            </div>
+          </article>
+
+          <article class="card card-compact">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/></svg>
+              </div>
+              <h3 data-i18n="f.clipboard.title">Общий буфер обмена</h3>
+              <p data-i18n="f.clipboard.text">Текст, изображения, файлы и форматированный текст (RTF и HTML). Скрипты и прочее активное содержимое при этом вычищаются.</p>
+            </div>
+          </article>
+
+          <article class="card card-compact">
+            <div class="card-body">
+              <div class="card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>
+              </div>
+              <h3 data-i18n="f.server.title">Свой сервер</h3>
+              <p data-i18n="f.server.text">Разверните archdesk-server — сигнальный сервер и ретранслятор — на своей Linux-машине. Регистрацию на нём можно закрыть.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Video -->
+    <section class="section" id="video" aria-labelledby="video-title">
+      <div class="container">
+        <div class="section-head center">
+          <span class="eyebrow" data-i18n="nav.video">Видео</span>
+          <h2 id="video-title" data-i18n="video.title">Посмотрите, как это выглядит</h2>
+          <p data-i18n="video.lead">Короткий ролик о том, как подключиться и что можно делать в сеансе.</p>
+        </div>
+        <div class="video-frame">
+          <video id="promo-video" controls preload="none" playsinline hidden
+            poster="video/archdesk-ru-poster.webp"
+            data-src-video-ru="video/archdesk-ru.mp4" data-src-video-en="video/archdesk-en.mp4"
+            data-src-video-ru-v="video/archdesk-ru-v.mp4" data-poster-ru-v="video/archdesk-ru-v-poster.webp"
+            data-poster-ru="video/archdesk-ru-poster.webp" data-poster-en="assets/img/en/session.webp"
+            data-track-ru="video/archdesk-ru.vtt" data-track-en="video/archdesk-en.vtt"
+            aria-label="Обзорное видео ArchDesk" data-i18n-attr="aria-label:video.aria">
+            <source src="video/archdesk-ru.mp4" type="video/mp4">
+            <track kind="captions" src="video/archdesk-ru.vtt" srclang="ru" label="Русские субтитры" data-i18n-attr="label:video.track">
+            <p data-i18n="video.unsupported">Ваш браузер не умеет показывать это видео.</p>
+          </video>
+          <div class="video-soon" id="video-soon">
+            <img src="assets/img/ru/session.webp" data-src-ru="assets/img/ru/session.webp" data-src-en="assets/img/en/session.webp" width="1680" height="1050" loading="lazy" decoding="async" alt="">
+            <div class="video-soon-body">
+              <span class="video-soon-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z" fill="currentColor"/></svg>
+              </span>
+              <h3 data-i18n="video.soon.title">Видео скоро появится</h3>
+              <p data-i18n="video.soon.text">А пока загляните в раздел «Возможности»: там снимки всех основных окон.</p>
+              <a class="btn btn-sm" href="#features" data-i18n="video.soon.link">К возможностям</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Security -->
+    <section class="section" id="security" aria-labelledby="security-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="nav.security">Безопасность</span>
+          <h2 id="security-title" data-i18n="sec.title">Защита включена по умолчанию</h2>
+          <p data-i18n="sec.lead">Шифрование, проверка ключей и согласие встроены в каждый сеанс — настраивать ничего не нужно.</p>
+        </div>
+        <div class="sec-grid">
+          <div class="sec-item">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+            </div>
+            <h3 data-i18n="sec.e2e.title">Сквозное шифрование</h3>
+            <p data-i18n="sec.e2e.text">Сеансы шифруются по протоколу Noise (X25519, AEAD), подлинность каждого пакета проверяется.</p>
+          </div>
+          <div class="sec-item">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="8" cy="14" r="4"/><path d="M11 11l8-8M16 6l3 3M14 8l2 2"/></svg>
+            </div>
+            <h3 data-i18n="sec.key.title">Свой ключ у каждого ПК</h3>
+            <p data-i18n="sec.key.text">У каждого компьютера собственный ключ Ed25519. Он хранится в зашифрованном виде с помощью Windows DPAPI.</p>
+          </div>
+          <div class="sec-item">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
+            </div>
+            <h3 data-i18n="sec.pin.title">Смену ключа видно сразу</h3>
+            <p data-i18n="sec.pin.text">Приложение запоминает ключ каждого компьютера, к которому вы подключались, и громко предупреждает, если он изменился.</p>
+          </div>
+          <div class="sec-item">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M8 12.5l2.5 2.5L16 9.5"/><circle cx="12" cy="12" r="9"/></svg>
+            </div>
+            <h3 data-i18n="sec.consent.title">Ничего без согласия</h3>
+            <p data-i18n="sec.consent.text">В обычном режиме сеанс начинается только после того, как человек за компьютером нажмёт «Разрешить».</p>
+          </div>
+          <div class="sec-item">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/><path d="M9 12l2 2 4-4"/></svg>
+            </div>
+            <h3 data-i18n="sec.updates.title">Подписанные обновления</h3>
+            <p data-i18n="sec.updates.text">Обновления проверяются вручную по манифесту с подписью Ed25519 и никогда не устанавливаются сами.</p>
+          </div>
+          <div class="sec-item">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9.5 12.5l5 5M14.5 12.5l-5 5"/></svg>
+            </div>
+            <h3 data-i18n="sec.dumps.title">Отчёты о сбоях без памяти</h3>
+            <p data-i18n="sec.dumps.text">Аварийные дампы не содержат содержимого памяти процесса.</p>
+          </div>
+        </div>
+        <div class="net-note">
+          <div class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 12h10"/><circle cx="12" cy="5" r="2"/><path d="M12 7v3"/></svg>
+          </div>
+          <div>
+            <h3 data-i18n="sec.net.title">Сеть</h3>
+            <p data-i18n="sec.net.text">Когда это возможно, компьютеры соединяются напрямую — в локальной сети, по IPv6 или в обход NAT. Если нет — через зашифрованный ретранслятор по UDP или WebSocket.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section" id="faq" aria-labelledby="faq-title">
+      <div class="container">
+        <div class="section-head center">
+          <span class="eyebrow" data-i18n="nav.faq">Вопросы</span>
+          <h2 id="faq-title" data-i18n="faq.title">Частые вопросы</h2>
+        </div>
+        <div class="faq">
+          <details>
+            <summary data-i18n="faq.install.q">Нужно ли что-то устанавливать?</summary>
+            <div class="faq-answer">
+              <p data-i18n="faq.install.a">Нет. ArchDesk — переносимая программа: распаковали архив, запустили, работаете. Служба Windows нужна только для постоянного доступа, и ставить её не обязательно.</p>
+            </div>
+          </details>
+          <details>
+            <summary data-i18n="faq.account.q">Нужна ли учётная запись?</summary>
+            <div class="faq-answer">
+              <p data-i18n="faq.account.a">Нет. Ни регистрации, ни учётной записи — только ID и пароль.</p>
+            </div>
+          </details>
+          <details>
+            <summary data-i18n="faq.windows.q">Какие версии Windows подходят?</summary>
+            <div class="faq-answer">
+              <p data-i18n="faq.windows.a">Windows 10 и Windows 11, 64-разрядные (x64).</p>
+            </div>
+          </details>
+          <details>
+            <summary data-i18n="faq.smartscreen.q">Windows показывает предупреждение SmartScreen. Что делать?</summary>
+            <div class="faq-answer">
+              <p data-i18n="faq.smartscreen.a1">Сборка новая и пока мало кому известна, поэтому SmartScreen относится к ней настороженно. Нажмите «Подробнее», а затем «Выполнить в любом случае».</p>
+              <p data-i18n="faq.smartscreen.a2">Перед запуском можно сверить контрольную сумму SHA-256 файла с той, что указана на странице выпусков. В PowerShell её показывает команда:</p>
+              <pre><code data-i18n-skip>Get-FileHash .\ArchDesk.exe -Algorithm SHA256</code></pre>
+              <p><a href="https://github.com/JKeep1990/ArchDesk/releases" data-releases data-i18n="faq.smartscreen.link">Открыть страницу выпусков</a></p>
+            </div>
+          </details>
+          <details>
+            <summary data-i18n="faq.safe.q">Это безопасно?</summary>
+            <div class="faq-answer">
+              <p data-i18n="faq.safe.a">Сеансы зашифрованы от устройства до устройства по протоколу Noise, у каждого компьютера свой ключ, а без согласия человека за компьютером подключение не начнётся. Постоянный доступ включается только вручную и пускает лишь ваши доверенные устройства.</p>
+              <p><a href="#security" data-i18n="faq.safe.link">Подробнее о безопасности</a></p>
+            </div>
+          </details>
+          <details>
+            <summary data-i18n="faq.server.q">Можно ли использовать свой сервер?</summary>
+            <div class="faq-answer">
+              <p data-i18n="faq.server.a">Да. archdesk-server — сигнальный сервер и ретранслятор в одном — работает на Linux. Регистрацию на нём можно закрыть, чтобы им пользовались только свои.</p>
+            </div>
+          </details>
+          <details>
+            <summary data-i18n="faq.platforms.q">А macOS или Linux?</summary>
+            <div class="faq-answer">
+              <p data-i18n="faq.platforms.a">Клиент ArchDesk работает только в Windows. Сервер — на Linux.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA -->
+    <section class="section" id="download" aria-labelledby="final-title">
+      <div class="container">
+        <div class="final">
+          <h2 id="final-title" data-i18n="final.title">Попробуйте ArchDesk</h2>
+          <p data-i18n="final.text">Архив около 3 МБ, без установки и без учётной записи.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip" data-download>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+              <span data-i18n="hero.cta">Скачать для Windows</span>
+            </a>
+          </div>
+          <p class="release-meta">
+            <span data-i18n-skip>Windows 10/11</span><span class="dot" aria-hidden="true">·</span><span data-i18n-skip>x64</span><span class="dot" aria-hidden="true">·</span><span data-i18n="meta.size">ZIP, ~3 МБ</span><span class="dot" aria-hidden="true">·</span><span data-i18n-skip data-version>v0.2.0</span>
+            <a href="https://github.com/JKeep1990/ArchDesk/releases" data-releases data-i18n="meta.releases">Все выпуски на GitHub</a>
+            <a href="https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.exe" data-download-exe data-i18n="meta.exe">Только ArchDesk.exe — для обновления</a>
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="#top" aria-label="ArchDesk — в начало страницы" data-i18n-attr="aria-label:brand.home">
+          <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <defs>
+              <linearGradient id="logo-grad-f" gradientUnits="userSpaceOnUse" x1="10" y1="18" x2="20" y2="8">
+                <stop offset="0" stop-color="#4F78FF"/>
+                <stop offset="1" stop-color="#5B4FFF"/>
+              </linearGradient>
+            </defs>
+            <rect x="3" y="4.5" width="26" height="18.5" rx="4" style="fill:var(--c-surface);stroke:var(--c-control-hover)" stroke-width="1.5"/>
+            <path d="M11.5 28h9M16 23v5" style="stroke:var(--c-text3)" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+            <path d="M11 17.5l8-8m0 0h-5.5m5.5 0V15" stroke="url(#logo-grad-f)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </svg>
+          <span data-i18n-skip>ArchDesk</span>
+        </a>
+        <p data-i18n="footer.built">Написано на Rust. Нативный интерфейс на Win32 и Direct2D.</p>
+      </div>
+      <nav class="footer-links" aria-label="Ссылки в подвале" data-i18n-attr="aria-label:footer.nav">
+        <a href="https://github.com/JKeep1990/ArchDesk" data-repo data-i18n-skip>GitHub</a>
+        <a href="https://github.com/JKeep1990/ArchDesk/releases" data-releases data-i18n="footer.releases">Выпуски</a>
+        <span data-i18n-skip data-version>v0.2.0</span>
+        <span data-i18n-skip>© ArchDesk</span>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
