@@ -292,6 +292,9 @@ strings! {
     P2pOff => "Off", "Выкл.";
     ServerShort => "Signaling server", "Сервер сигналинга";
     ServerDesc => "Empty: this PC stays offline", "Пусто: ПК не выходит в сеть";
+    ServerOfficial => "Official server", "Официальный сервер";
+    ServerOwnDesc => "Only for your own server", "Только для своего сервера";
+    TipServerOfficial => "Empty: the official ArchDesk server. Enter an address only to use your own server; clear it to return to the official one.", "Пусто: официальный сервер ArchDesk. Адрес вводите только для своего сервера; очистите поле, чтобы вернуться к официальному.";
     RecvSoundShort => "Play the remote PC's sound", "Звук удалённого ПК";
     RecvSoundDesc => "When I connect to another PC", "Когда я подключаюсь к другому ПК";
     MicAllowShort => "Allow the controller's microphone", "Микрофон контроллера";

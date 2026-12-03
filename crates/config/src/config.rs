@@ -110,7 +110,8 @@ impl Default for CallsConfig {
 /// In-app updates (apps/archdesk/src/updates.rs). The manifest comes from
 /// our own server: `[server] url` `wss://H/archdesk/ws` ->
 /// `https://H/archdesk/dl/updates/manifest.txt` unless `manifest_url` is
-/// set; no server URL = no update source (public builds contact nothing).
+/// set; the effective server URL is used ([`ServerConfig::effective_url`]);
+/// no server URL = no update source (source builds contact nothing).
 /// The trust key is compiled into the exe and can NOT be changed here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -381,7 +382,46 @@ pub struct LogConfig {
 #[serde(default)]
 pub struct ServerConfig {
     /// Signaling endpoint, e.g. `wss://example.org/archdesk/ws` (used from M3).
+    /// Empty = the build's built-in server ([`built_in_server`]), if any.
+    /// The built-in address is never written here.
     pub url: String,
+}
+
+/// The signaling server compiled into this build: `ARCHDESK_DEFAULT_SERVER`
+/// at build time (official release builds set it; source builds do not, and
+/// then contact nothing until a server is configured). Trimmed; empty = none.
+pub fn built_in_server() -> Option<&'static str> {
+    option_env!("ARCHDESK_DEFAULT_SERVER")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// The one rule for the effective server URL: a non-empty configured URL
+/// wins, otherwise the built-in default, otherwise none.
+pub fn resolve_server_url(configured: &str, built_in: Option<&str>) -> Option<String> {
+    let configured = configured.trim();
+    if !configured.is_empty() {
+        return Some(configured.to_owned());
+    }
+    built_in
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+impl ServerConfig {
+    /// The URL to connect to ([`resolve_server_url`] with this build's
+    /// built-in server); empty = no server. Use this for every network
+    /// consumer; keep `url` itself (the user's value) for saving and for
+    /// passing `--server` to child processes (same exe, same default).
+    pub fn effective_url(&self) -> String {
+        resolve_server_url(&self.url, built_in_server()).unwrap_or_default()
+    }
+
+    /// True when no URL is configured and the built-in server is used.
+    pub fn uses_built_in(&self) -> bool {
+        self.url.trim().is_empty() && built_in_server().is_some()
+    }
 }
 
 /// Transport (ARCHITECTURE §4.1).
@@ -535,6 +575,62 @@ mod tests {
         let set: ClientConfig =
             toml::from_str("[server]\nurl = \"wss://desk.example.org/archdesk/ws\"\n").unwrap();
         assert_eq!(set.server.url, "wss://desk.example.org/archdesk/ws");
+    }
+
+    /// Effective server: configured URL wins, else the built-in default,
+    /// else none; blanks count as empty on both sides.
+    #[test]
+    fn server_url_resolution_rule() {
+        let def = Some("wss://official.example/archdesk/ws");
+        assert_eq!(resolve_server_url("", None), None);
+        assert_eq!(resolve_server_url("  ", None), None);
+        assert_eq!(resolve_server_url("", Some("  ")), None);
+        assert_eq!(
+            resolve_server_url("", def).as_deref(),
+            Some("wss://official.example/archdesk/ws")
+        );
+        assert_eq!(
+            resolve_server_url("  ", Some(" wss://official.example/archdesk/ws ")).as_deref(),
+            Some("wss://official.example/archdesk/ws")
+        );
+        assert_eq!(
+            resolve_server_url(" wss://own.example/ws ", def).as_deref(),
+            Some("wss://own.example/ws")
+        );
+        assert_eq!(
+            resolve_server_url("wss://own.example/ws", None).as_deref(),
+            Some("wss://own.example/ws")
+        );
+    }
+
+    /// The built-in default is resolved at use, never stored: saving a
+    /// config with an empty URL keeps it empty, and the effective URL of a
+    /// configured one is that URL whatever the build.
+    #[test]
+    fn built_in_server_is_never_written_to_the_config() {
+        let dir = std::env::temp_dir().join(format!("archdesk-srvdef-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("ArchDesk.toml");
+        let c = ClientConfig::default();
+        let _ = c.server.effective_url();
+        c.save(&p).unwrap();
+        let back = ClientConfig::load_or_create(&p).unwrap();
+        assert_eq!(back.server.url, "");
+        let text = std::fs::read_to_string(&p).unwrap();
+        if let Some(b) = built_in_server() {
+            assert!(!text.contains(b), "built-in server leaked into the file");
+            assert!(back.server.uses_built_in());
+            assert_eq!(back.server.effective_url(), b);
+        } else {
+            assert!(!back.server.uses_built_in());
+            assert_eq!(back.server.effective_url(), "");
+        }
+        let mut own = ClientConfig::default();
+        own.server.url = "wss://own.example/ws".into();
+        assert_eq!(own.server.effective_url(), "wss://own.example/ws");
+        assert!(!own.server.uses_built_in());
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     /// The installer fills an empty server URL of the installed copy's

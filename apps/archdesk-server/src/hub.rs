@@ -147,6 +147,10 @@ pub struct Hub {
     proxy_secret: Option<crate::config::ProxySecret>,
     /// `GET /api/v1/register` (difficulty query) per IP / IPv6 /64.
     pub lim_register_params: KeyedLimiter<IpAddr>,
+    /// Subnet (IPv4 /24, IPv6 /48) buckets in front of `lim_register_any` /
+    /// `lim_register_params` (`None`: the limit is 0 = off).
+    lim_register_any_net: Option<KeyedLimiter<crate::abuse::Key>>,
+    lim_register_params_net: Option<KeyedLimiter<crate::abuse::Key>>,
     pub lim_ws: KeyedLimiter<IpAddr>,
     lim_conn_src: KeyedLimiter<u32>,
     lim_conn_dst: KeyedLimiter<u32>,
@@ -219,6 +223,11 @@ impl From<DeviceId> for Route {
 
 /// Bounds of the keyed limiter tables (memory cap).
 const LIMITER_KEYS: usize = 100_000;
+
+/// A per-subnet bucket table (`per_min` is also the burst); 0 = none.
+fn net_limiter(per_min: u32) -> Option<KeyedLimiter<crate::abuse::Key>> {
+    (per_min > 0).then(|| KeyedLimiter::new(Rate::per_min(per_min, per_min), LIMITER_KEYS))
+}
 
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
@@ -310,6 +319,8 @@ impl Hub {
                 ),
                 LIMITER_KEYS,
             ),
+            lim_register_any_net: net_limiter(l.register_attempts_per_net_per_min),
+            lim_register_params_net: net_limiter(l.register_params_per_net_per_min),
             lim_ws: KeyedLimiter::new(
                 Rate::per_min(l.ws_connects_per_ip_per_min, l.ws_connects_burst),
                 LIMITER_KEYS,
@@ -352,6 +363,22 @@ impl Hub {
                     .is_some_and(|v| s.matches(v.as_bytes()))
             });
         crate::api::client_ip(headers, peer, trusted)
+    }
+
+    /// Rate limit of any `POST /api/v1/register`: the source's subnet
+    /// (IPv4 /24, IPv6 /48), then the source (IPv4 address, IPv6 /64).
+    pub fn check_register_any(&self, ip: IpAddr, now: Instant) -> Result<(), Duration> {
+        let net = crate::abuse::Key::subnet(ip);
+        let outer = self.lim_register_any_net.as_ref().map(|l| (l, &net));
+        crate::ratelimit::check_nested(outer, &self.lim_register_any, &ip_key(ip), now)
+    }
+
+    /// Rate limit of `GET /api/v1/register` (difficulty query), like
+    /// [`Hub::check_register_any`] with its own buckets.
+    pub fn check_register_params(&self, ip: IpAddr, now: Instant) -> Result<(), Duration> {
+        let net = crate::abuse::Key::subnet(ip);
+        let outer = self.lim_register_params_net.as_ref().map(|l| (l, &net));
+        crate::ratelimit::check_nested(outer, &self.lim_register_params, &ip_key(ip), now)
     }
 
     /// Telegram alerts for this hub and its abuse module (set once at start).
@@ -1226,6 +1253,12 @@ impl Hub {
         self.lim_register_new.prune(now);
         self.lim_register_any.prune(now);
         self.lim_register_params.prune(now);
+        for l in [&self.lim_register_any_net, &self.lim_register_params_net]
+            .into_iter()
+            .flatten()
+        {
+            l.prune(now);
+        }
         self.lim_ws.prune(now);
         self.lim_conn_src.prune(now);
         self.lim_conn_dst.prune(now);

@@ -1132,3 +1132,67 @@ async fn ws_proxy_headers_need_the_shared_secret() {
     drop((a, b));
     srv.stop().await;
 }
+
+/// Unauthenticated registration requests are also limited per subnet
+/// (IPv4 /24, IPv6 /48), not only per source: spreading `GET` / `POST
+/// /api/v1/register` over many addresses of one subnet is refused with 429 +
+/// Retry-After once the subnet budget (default 120 / min) is used, while
+/// other subnets are unaffected. Default config (no subnet keys set).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn register_requests_are_rate_limited_per_subnet() {
+    let srv = start(test_cfg(tmp_db())).await;
+    let path = "/api/v1/register";
+    // GET from 200 different /64s of one /48.
+    let mut first_refused = None;
+    for i in 0..200u32 {
+        let src = format!("2001:db8:77:{i:x}::1");
+        let (st, headers, body) = http_with_headers(srv.addr, "GET", path, &src).await;
+        if st == 429 {
+            assert!(headers.contains("retry-after:"), "{headers}");
+            let e = sig::Error::decode(body.as_slice()).unwrap();
+            assert_eq!(e.code, Code::RateLimited as i32);
+            assert!(e.retry_after_ms > 0);
+            first_refused.get_or_insert(i);
+        } else {
+            assert_eq!(st, 200);
+        }
+    }
+    let n = first_refused.expect("GETs spread over one /48 must hit the subnet limit");
+    assert!(
+        n >= 100,
+        "normal use is not limited early (first 429 at #{n})"
+    );
+    // A fresh /64 of the same /48 is refused; another /48 and IPv4 are not.
+    let (st, _, _) = http_with_headers(srv.addr, "GET", path, "2001:db8:77:ffff::9").await;
+    assert_eq!(st, 429);
+    let (st, _, _) = http_with_headers(srv.addr, "GET", path, "2001:db8:78::1").await;
+    assert_eq!(st, 200);
+    // IPv4: 200 addresses of one /24.
+    let mut refused_v4 = 0;
+    for i in 1..=200u32 {
+        let src = format!("203.0.113.{i}");
+        let (st, _, _) = http_with_headers(srv.addr, "GET", path, &src).await;
+        refused_v4 += u32::from(st == 429);
+    }
+    assert!(
+        refused_v4 > 0,
+        "GETs spread over one /24 must hit the subnet limit"
+    );
+    let (st, _, _) = http_with_headers(srv.addr, "GET", path, "198.51.100.9").await;
+    assert_eq!(st, 200);
+    // POST (any attempt, here malformed bodies) from 200 /64s of another /48.
+    let mut post_refused = 0;
+    for i in 0..200u32 {
+        let src = format!("2001:db8:79:{i:x}::1");
+        let (st, _) = http(srv.addr, "POST", path, &src, b"\x01").await;
+        assert!(st == 400 || st == 429, "{st}");
+        post_refused += u32::from(st == 429);
+    }
+    assert!(
+        post_refused > 0,
+        "POSTs spread over one /48 must hit the subnet limit"
+    );
+    let (st, _) = http(srv.addr, "POST", path, "2001:db8:80::1", b"\x01").await;
+    assert_eq!(st, 400, "another subnet is not limited");
+    srv.stop().await;
+}

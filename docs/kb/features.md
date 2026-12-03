@@ -1,7 +1,7 @@
 # Features
 Keywords: chat, clipboard, file manager, transfer, resume, audio, microphone, screenshots, favorites, address book, monitors, view-only, keys
 Files: crates/session/src/xfer.rs (bulk, files, chat, clipboard data); apps/archdesk/src/{clipboard_win.rs,fileman.rs,places.rs,chat_win.rs,host_tray.rs,session_ui.rs (screenshots),updates.rs,updates/install.rs,updates/publish.rs}; apps/archdesk/src/ui/update_banner.rs; apps/archdesk/src/ui/{chat.rs,toast.rs}; crates/audio/*; crates/session/src/audio.rs; crates/media-win/src/win/audio.rs; crates/config/src/addressbook.rs
-Last verified: 2026-11-29
+Last verified: 2026-12-03 (update source follows the effective server URL)
 
 ## Chat (`chat.v1`)
 - Control-channel messages <= 4 KB (`MAX_CHAT`), history in memory only, "typing..." signal (<= 1 per 2 s).
@@ -54,7 +54,7 @@ Last verified: 2026-11-29
 - Level meters (Settings > Audio): microphone and speaker loopback peaks (-60..0 dBFS, decay 0.8 per 50 ms; amber above -6 dBFS) from `level_meter.rs`; two capture threads run only while the Audio tab is open (`settings::T_METER` repaints every 50 ms), stopped on tab change/close. Stage 3 leftovers are all done.
 
 ## Updates (2026-11-29; `updates.rs`, `updates/install.rs`, `updates/publish.rs`, `ui/update_banner.rs`)
-- Source = our own server: `[server] url` `wss://H[:port]/<prefix>/ws` -> `https://H[:port]/<prefix>/dl/updates/manifest.txt` (`updates::default_manifest_url`; nginx `/archdesk/dl/` -> `/var/www/archdesk-dl/`); `[updates] manifest_url` overrides it. No server URL = no source, no request. No domain in the code.
+- Source = our own server: the effective server URL (`[server] url`, else the official build's built-in server; config-cli.md) `wss://H[:port]/<prefix>/ws` -> `https://H[:port]/<prefix>/dl/updates/manifest.txt` (`updates::default_manifest_url`; nginx `/archdesk/dl/` -> `/var/www/archdesk-dl/`); `[updates] manifest_url` overrides it. No server URL = no source, no request. No domain in the code.
 - Check: silent, `FIRST_CHECK_MS` 30 s after the window is up, then every 24 h (`main_win::T_UPDATE`) while `[updates] auto_check` (default true); Settings > About "Check for updates" always works (status line: last check + result, or "This build has no update key"). Request: GET with User-Agent `ArchDesk/<version>` only (no ID, no hardware hint), WinHTTP timeouts, manifest <= 16 KB.
 - Manifest v1 (`version`, `url`, `sha256`, `sig`) still verifies; v2 adds a signed `size` (message `archdesk-update-v2\n{version}\n{url}\n{sha256}\n{size}`; dropping or changing `size` breaks the signature). Offered only when signed by the built-in key, `version` is NEWER (semver: `updates::cmp_versions`; equal / lower = up to date), the url is https and its host equals the manifest host (`updates::evaluate`).
 - Banner in the main window (Remote desktop page, under the connection banner): available ("Update available X.Y.Z" + "Update"), downloading (percent + bar), verifying, installing, error with reason (+ "Retry" when it can be retried, "Hide"), "Updated to X.Y.Z" after the restart, "The service stayed on the old version" (+ "Settings" -> About). "Update" / "Restart" are disabled with a hint while a remote session (either role, `MainModel::sessions` from `Note::Session`, or an open viewer) or a call runs; a download finished during a session waits ("Restart").

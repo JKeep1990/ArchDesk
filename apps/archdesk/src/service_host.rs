@@ -675,7 +675,8 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
 
     'main: loop {
         // (Re)connect to the signaling server.
-        if signal.is_none() && Instant::now() >= next_try && !cfg.server.url.trim().is_empty() {
+        if signal.is_none() && Instant::now() >= next_try && !cfg.server.effective_url().is_empty()
+        {
             if ident.is_none() {
                 match Identity::load_or_create(&ident_path) {
                     Ok((i, created)) => {
@@ -697,7 +698,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                 }
             }
             if let Some(id) = ident.as_mut() {
-                match signal::login(&cfg.server.url, id, &ident_path) {
+                match signal::login(&cfg.server.effective_url(), id, &ident_path) {
                     Ok(s) => {
                         tracing::info!(id = %s.device_id, "service online");
                         failures = 0;
@@ -725,7 +726,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                         && let Some(a) = active.as_ref()
                         && a.session_token == m.session_token
                         && let Some(rp) = crate::session_win::relay_params(
-                            &cfg.server.url,
+                            &cfg.server.effective_url(),
                             m.relay.as_ref(),
                             archdesk_proto::relay::SIDE_HOST,
                         )
@@ -915,6 +916,8 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
         ));
         for o in agent_outs {
             match o {
+                // The configured URL only: the agent is the same exe and
+                // resolves the built-in server itself.
                 SupOut::Launch(s) => match svc::launch_agent(s, &cfg.server.url) {
                     Ok(p) => agent = Some(p),
                     Err(e) => {
@@ -1109,7 +1112,7 @@ fn on_incoming(
     let Ok(from) = DeviceId::from_u32(peer) else {
         return refuse("bad device id", connect_reject::Reason::Declined);
     };
-    let server = cfg.server.url.clone();
+    let server = cfg.server.effective_url();
     let ep = match crate::session_win::endpoint(&server, r.relay.as_ref()) {
         Ok(ep) => ep,
         Err(e) => return refuse(&e, connect_reject::Reason::Declined),

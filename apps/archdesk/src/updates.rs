@@ -1,9 +1,10 @@
 //! In-app updates (owner decisions 2026-11-29).
 //!
-//! Source: our own server. The manifest URL is derived from `[server] url`
-//! (`wss://H/archdesk/ws` -> `https://H/archdesk/dl/updates/manifest.txt`,
+//! Source: our own server. The manifest URL is derived from the effective
+//! server URL (`[server] url`, else an official build's built-in server;
+//! `wss://H/archdesk/ws` -> `https://H/archdesk/dl/updates/manifest.txt`,
 //! [`default_manifest_url`]); `[updates] manifest_url` overrides it. No
-//! domain is compiled in: no server URL = no update source.
+//! domain is in the source: no server URL = no update source.
 //!
 //! Trust: the Ed25519 PUBLIC key is compiled into the exe
 //! (`apps/archdesk/update_key.pub`, 64 hex characters). The config can not
@@ -399,7 +400,7 @@ pub fn warn_config_key(cfg: &archdesk_config::config::UpdatesConfig) {
 pub fn check_now(cfg: &archdesk_config::config::ClientConfig) -> Result<Option<Update>, UpdErr> {
     warn_config_key(&cfg.updates);
     let key = builtin_key()?;
-    let src = source(&cfg.updates, &cfg.server.url)?;
+    let src = source(&cfg.updates, &cfg.server.effective_url())?;
     check_typed(&src, key)
 }
 

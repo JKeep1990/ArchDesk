@@ -1727,7 +1727,7 @@ impl MainWin {
                 let has_server = self
                     .rt
                     .as_ref()
-                    .is_some_and(|rt| !rt.cfg.server.url.trim().is_empty());
+                    .is_some_and(|rt| !rt.cfg.server.effective_url().is_empty());
                 match super::incoming::answer_tick(has_server) {
                     None => {
                         if !super::incoming::ANSWER_JOINED

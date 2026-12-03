@@ -74,7 +74,10 @@ fn stage_files(
 ) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     let mut cfg = ClientConfig::load_or_create(&data.config_file).map_err(|e| e.to_string())?;
-    if cfg.server.url.trim().is_empty() {
+    // Empty `[server] url` in an official build = the built-in server (the
+    // service is the same exe and resolves it itself; nothing is written).
+    let server = cfg.server.effective_url();
+    if server.is_empty() {
         return Err("no signaling server configured ([server] url / Settings)".into());
     }
     let pw = unhex(&cfg.security.permanent_password)
@@ -100,7 +103,7 @@ fn stage_files(
         && let Some(i) = ident.as_mut()
         && i.device_id.is_none()
     {
-        match crate::signal::ensure_registered(&cfg.server.url, i, &ident_path) {
+        match crate::signal::ensure_registered(&server, i, &ident_path) {
             Ok(id) => notes.push(format!("registered this PC as {id}")),
             Err(e) => notes.push(format!(
                 "warning: not registered yet ({e}); the service will register"
@@ -342,7 +345,13 @@ pub fn status_text() -> String {
         "server url (installed copy): {}\n",
         match std::fs::read_to_string(&ic) {
             Err(_) => "no config (uses the user's)",
-            Ok(t) if archdesk_config::config::fill_empty_server_url(&t, "x").is_some() => "EMPTY",
+            Ok(t) if archdesk_config::config::fill_empty_server_url(&t, "x").is_some() => {
+                if archdesk_config::config::built_in_server().is_some() {
+                    "empty (built-in server)"
+                } else {
+                    "EMPTY"
+                }
+            }
             Ok(_) => "set",
         }
     );

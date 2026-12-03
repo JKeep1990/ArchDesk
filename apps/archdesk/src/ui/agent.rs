@@ -432,10 +432,16 @@ pub fn run(server: Option<String>, paths: Paths, cfg: ClientConfig) -> Result<Ex
     );
     tracing::info!(
         config = %paths.config.display(),
-        server = if cfg.server.url.trim().is_empty() { "(none)" } else { "set" },
+        server = if cfg.server.uses_built_in() {
+            "built-in"
+        } else if cfg.server.effective_url().is_empty() {
+            "(none)"
+        } else {
+            "set"
+        },
         "agent: starting"
     );
-    if cfg.server.url.trim().is_empty() {
+    if cfg.server.effective_url().is_empty() {
         write_status(
             "agent login: failed: no server URL (start the window once, or reinstall the service)",
         );
@@ -457,6 +463,8 @@ pub fn run(server: Option<String>, paths: Paths, cfg: ClientConfig) -> Result<Ex
         return Ok(ExitCode::from(EXIT_DISABLED));
     }
     super::set_config_path(&paths.config);
+    // The configured URL only (windows are the same exe and resolve the
+    // built-in server themselves; it never reaches a config file).
     if let Ok(mut l) = LAUNCH.lock() {
         *l = Some((paths.config.clone(), cfg.server.url.clone()));
     }
@@ -479,7 +487,7 @@ pub fn run(server: Option<String>, paths: Paths, cfg: ClientConfig) -> Result<Ex
     });
     let target = hwnd as isize;
     let _worker = worker::spawn(
-        cfg.server.url.trim().to_owned(),
+        cfg.server.effective_url(),
         paths.identity.clone(),
         paths.config.clone(),
         crate::session_win::SessionOpts::from_config(&cfg),

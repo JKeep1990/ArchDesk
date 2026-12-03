@@ -156,9 +156,64 @@ impl<K: Hash + Eq + Clone> KeyedLimiter<K> {
     }
 }
 
+/// Two-level check: a shared aggregate bucket (e.g. a subnet; `None` = no
+/// aggregate limit) and the source's own bucket. The aggregate is taken
+/// first, so a source gets a bucket of its own (memory) only within its
+/// aggregate's budget; when the source's own bucket refuses, the aggregate
+/// token is given back, so one source never uses more of the shared budget
+/// than its own rate.
+pub fn check_nested<A, B>(
+    outer: Option<(&KeyedLimiter<A>, &A)>,
+    inner: &KeyedLimiter<B>,
+    key: &B,
+    now: Instant,
+) -> Result<(), Duration>
+where
+    A: Hash + Eq + Clone,
+    B: Hash + Eq + Clone,
+{
+    if let Some((lim, a)) = outer {
+        lim.check(a, now)?;
+        if let Err(wait) = inner.check(key, now) {
+            lim.give_back(a);
+            return Err(wait);
+        }
+        return Ok(());
+    }
+    inner.check(key, now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The aggregate bounds how many per-source buckets one aggregate can
+    /// create, and one throttled source cannot drain its neighbours' budget.
+    #[test]
+    fn nested_bounds_sources_per_aggregate() {
+        let t0 = Instant::now();
+        let net = KeyedLimiter::new(Rate::per_min(5, 5), 100);
+        let ip = KeyedLimiter::new(Rate::per_min(2, 2), 100);
+        // One source: 2 accepted, the rest refused by its own bucket.
+        for i in 0..10 {
+            let r = check_nested(Some((&net, &'a')), &ip, &1u32, t0);
+            assert_eq!(r.is_ok(), i < 2, "request {i}");
+        }
+        // Its neighbours still have the remaining 3 of the shared 5.
+        for k in 2..5u32 {
+            check_nested(Some((&net, &'a')), &ip, &k, t0).unwrap();
+        }
+        // Budget used: new sources of this aggregate get no bucket at all.
+        for k in 5..1000u32 {
+            assert!(check_nested(Some((&net, &'a')), &ip, &k, t0).is_err());
+        }
+        assert_eq!(ip.len(), 4);
+        // Another aggregate is independent; no aggregate = per-source only.
+        check_nested(Some((&net, &'b')), &ip, &1000, t0).unwrap();
+        check_nested::<char, u32>(None, &ip, &1001, t0).unwrap();
+        // The aggregate refills with time.
+        check_nested(Some((&net, &'a')), &ip, &5, t0 + Duration::from_secs(12)).unwrap();
+    }
 
     #[test]
     fn bucket_burst_then_rate() {

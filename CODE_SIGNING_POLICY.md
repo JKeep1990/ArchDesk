@@ -72,10 +72,13 @@ operating it.
 
 In detail:
 
-- A fresh ArchDesk.exe has no built-in server address and makes no network
-  connection until the user (or the administrator who ships an
-  `ArchDesk.toml` with it) configures an ArchDesk server.
-- Once configured, it talks only to that ArchDesk server, to the relay nodes
+- An ArchDesk.exe built from source has no built-in server address and makes
+  no network connection until the user (or the administrator who ships an
+  `ArchDesk.toml` with it) configures an ArchDesk server. Official release
+  builds have the official ArchDesk server built in and connect to it while
+  no other server is configured; a server entered in Settings (or
+  `ArchDesk.toml`) replaces it.
+- It talks only to the server in use (configured or built in), to the relay nodes
   that server assigns, and directly to the peers the user connects to or
   accepts. It sends only what is needed to connect peers: device ID, public
   keys, network candidates (IP addresses and ports), connection and call

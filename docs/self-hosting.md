@@ -1,9 +1,11 @@
 # Self-hosting the ArchDesk server
 
-ArchDesk clients need a server you run yourself: it issues device IDs,
-routes connection requests (signaling) and relays traffic when no direct path
-works. It never sees screen, input, files or passwords (end-to-end encrypted).
-The client has **no built-in server**: until you set one, it stays offline.
+An ArchDesk server issues device IDs, routes connection requests (signaling)
+and relays traffic when no direct path works. It never sees screen, input,
+files or passwords (end-to-end encrypted). Official release builds use the
+official server while the server field is empty; a client built from source
+has **no built-in server** and stays offline until you set one. Either way,
+an address you enter points the client at your own server.
 
 Placeholders below: `desk.example.org` = your domain, `203.0.113.10` = your
 server's public IP, `198.51.100.20` = an optional second relay node.
@@ -106,6 +108,14 @@ snippet and the secret can stay: the old server ignores the header.
   half the per-IP caps, +1 PoW bit, tiers take 3x as long. Subnet scores are
   divided by `net_score_divisor`, so one bad actor behind CGNAT does not ban
   the whole /24. Every key with its default: `docs/kb/config-cli.md`.
+- Registration requests (`GET` and `POST /api/v1/register`) are rate limited
+  per address (IPv6: per /64) and per subnet (IPv4 /24, IPv6 /48):
+  `[limits] register_params_per_net_per_min = 120` and
+  `register_attempts_per_net_per_min = 120` (0 = no subnet limit). Existing
+  configs need no change. Raise them if many new devices register at once from
+  one network (a large office or shared NAT); already registered devices do
+  not use these requests at all. Note: an older server binary does not know
+  these keys, so remove them from the config before rolling back to one.
 - Abuse admin (works while the server runs: the command is queued next to
   the database and applied within ~5 s; with the server stopped it goes to
   the database directly; audited in `admin-audit.log`):
@@ -138,11 +148,23 @@ snippet and the secret can stay: the old server ignores the header.
 - Check a config: `archdesk-server --config <file> --check-config`.
 
 ## 5. Point the clients at it
-Public default: `[server] url = ""`. A client built from this repository (or
-downloaded from its releases) has no built-in server, makes no network
-connection and stays offline until a URL is set; the manual update check is
-off as well (`[updates]` empty). Set the URL in one of these ways (first one
-that is non-empty wins: `--server`, then the config file):
+Public default: `[server] url = ""`. What an empty URL means depends on the
+build:
+- Built from this repository (plain `cargo build`): no built-in server; the
+  client makes no network connection and stays offline until a URL is set;
+  the update check is off as well (`[updates]` empty).
+- Official release builds (downloaded from the releases page): built with
+  `ARCHDESK_DEFAULT_SERVER`, so an empty URL means the official server
+  (Settings shows "Official server" in the empty field). Entering your URL
+  overrides it; clearing the field returns to the official server. The
+  built-in address is never written into `ArchDesk.toml`.
+- Your own release with your server built in: set
+  `ARCHDESK_DEFAULT_SERVER=wss://desk.example.org/archdesk/ws` in the build
+  shell, then `tools\package.ps1 -RequireDefaultServer` (fails if the
+  variable is empty; prints only whether a server is built in).
+
+Set the URL in one of these ways (first one that is non-empty wins:
+`--server`, then the config file, then the build's built-in server):
 
 - Settings > Quality > Network > Server: `wss://desk.example.org/archdesk/ws`.
 - `ArchDesk.toml` next to the exe (portable) or in `%APPDATA%\ArchDesk`:
@@ -155,7 +177,15 @@ that is non-empty wins: `--server`, then the config file):
 - Command line: `ArchDesk.exe --server wss://desk.example.org/archdesk/ws ...`.
 - Unattended service: `--install-service` copies the exe to
   `%ProgramFiles%\ArchDesk`; an existing config there with an empty URL gets
-  the URL used for the install; `--service-status` shows the state.
+  the URL used for the install (a configured one only: with the built-in
+  server it stays empty and the installed copy resolves it itself);
+  `--service-status` shows the state.
+
+Switching servers keeps the device keys (`identity.bin`); the ID shown is the
+one the current server issued. A server that does not know the stored ID
+makes the client register again (proof of work, a few seconds) and the new
+ID replaces the stored one; going back re-registers there and gets the old ID
+back, because a server always returns the same ID for the same key.
 
 Plain `ws://` is accepted only for loopback (development); use `wss://`.
 

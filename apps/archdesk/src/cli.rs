@@ -55,8 +55,8 @@ COMMANDS:
                                host: accept remote sessions (prints a one-time password if none given)
   --connect <ID> --password <p> [--force-path p2p|relay-udp|relay-wss] [--view-only] [--seconds <n>]
                                open a remote session to a PC that is --listen'ing or has the window open
-      --server <url>           signaling URL (default: [server] url in ArchDesk.toml,
-                               e.g. wss://example.org/archdesk/ws)
+      --server <url>           signaling URL (default: [server] url in ArchDesk.toml, else the
+                               official build's built-in server; e.g. wss://example.org/archdesk/ws)
       --stats                  print per-second session statistics (path, relay node, RTT, kbit/s, fps, dropped, queue)
       --nodes                  relay nodes announced by the server, with RTT and load
       --p2p-diag               print the candidate pair check table and why there is no direct path
@@ -945,8 +945,8 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             println!("ArchDesk {}", env!("CARGO_PKG_VERSION"));
             crate::updates::warn_config_key(&cfg.updates);
             let key = crate::updates::builtin_key().map_err(|e| e.text())?;
-            let src =
-                crate::updates::source(&cfg.updates, &cfg.server.url).map_err(|e| e.text())?;
+            let src = crate::updates::source(&cfg.updates, &cfg.server.effective_url())
+                .map_err(|e| e.text())?;
             println!("manifest: {}", src.manifest_url);
             match crate::updates::check(&src.manifest_url, key) {
                 Ok(Some(u)) => {
@@ -1334,7 +1334,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                 .server
                 .clone()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| cfg.server.url.clone());
+                .unwrap_or_else(|| cfg.server.effective_url());
             nat_probe(&server)
         }
         Command::MyId | Command::Nodes | Command::Listen { .. } | Command::Connect { .. } => {
@@ -1342,7 +1342,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                 .server
                 .clone()
                 .filter(|s| !s.trim().is_empty())
-                .or_else(|| Some(cfg.server.url.clone()).filter(|s| !s.trim().is_empty()))
+                .or_else(|| Some(cfg.server.effective_url()).filter(|s| !s.trim().is_empty()))
                 .ok_or(
                     "no signaling server: pass --server <url> or set [server] url in ArchDesk.toml",
                 )?;

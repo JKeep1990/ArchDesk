@@ -1,7 +1,7 @@
 # Transport and network
 Keywords: UDP, relay, WSS, NAT, ICE, P2P, keepalive, liveness, resume grace, congestion control, CC, pacing, RTT, rate limit
 Files: crates/session/src/{session.rs + session/{timers.rs,maintain.rs,send.rs,inbound.rs,rate.rs},ice.rs,pathsel.rs,net.rs,cc.rs,arq.rs,wire.rs}; apps/archdesk/src/net_win.rs (`local_interfaces`); apps/archdesk-server/src/{relay.rs,config.rs (`RelayConfig`, `Limits`)}; crates/config/src/config.rs (`NetworkConfig`)
-Last verified: 2026-11-27
+Last verified: 2026-12-03 (registration subnet limits; rest 2026-11-27)
 
 ## Paths
 - Preference: P2P (IPv6 global > same /24 LAN > srflx > peer-reflexive > host > hairpin) > relay-UDP (8953) > relay-WSS (`/archdesk/relay/<hex>?side=0|1`). Sides may mix UDP and WS.
@@ -45,7 +45,7 @@ Last verified: 2026-11-27
 - Not done: 5 Mbit/s control reserve, fair share `min(8, 45/N)`, `RelayBudget` push (ROADMAP M4).
 
 ## Server limits (`Limits`)
-- register 5/h per IP (burst 5), 30 attempts/min (`registration = "closed"` refuses new keys); WS connects 30/min per IP (burst 20), <= 64 WS per IP, <= `max_pending_logins` 512 sockets not yet logged in server-wide (429); max_online 20 000.
+- register 5/h per IP (burst 5), 30 attempts/min per IP and 120/min per subnet (IPv4 /24, IPv6 /48); GET (difficulty) 30/min per IP and 120/min per subnet (`registration = "closed"` refuses new keys); WS connects 30/min per IP (burst 20), <= 64 WS per IP, <= `max_pending_logins` 512 sockets not yet logged in server-wide (429); max_online 20 000.
 - ConnectRequest 10/min per source, 30/min per target (burst 5); 20 msgs/s per connection (burst 60); pending 4 / sessions 16 per device; unanswered request -> TIMEOUT after 45 s.
 - Audit A5: a target's answered sessions (`sessions_per_device`) and others' unanswered requests (`pending_per_target` 8) are capped separately (-> Busy); a repeated request from the same controller to the same target withdraws the older one (host gets `ConnectReject{CANCELLED}`).
 - Audit A4: `Hello.ui_role` (headless) is applied only after the signature check.
