@@ -15,7 +15,7 @@ getrandom.workspace = true
 tracing.workspace = true
 sha2.workspace = true
 x25519-dalek.workspace = true
-snow = { version = "0.9", default-features = false, features = ["default-resolver"] }
+snow = { version = "0.10", default-features = false, features = ["default-resolver"] }
 spake2 = "0.4"
 hmac = "0.12"
 # Optional strong file verification (`[files] strong_verify`); no C/asm (server
