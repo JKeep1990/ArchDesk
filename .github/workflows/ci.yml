@@ -38,7 +38,7 @@ jobs:
           $h = (Get-FileHash dist/ArchDesk.exe -Algorithm SHA256).Hash.ToLower()
           "$h  ArchDesk.exe" | Set-Content -Encoding ascii dist/ArchDesk.exe.sha256
           Get-Content dist/ArchDesk.exe.sha256
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ArchDesk-windows-unsigned
           if-no-files-found: error
@@ -72,7 +72,7 @@ jobs:
           echo "static: no INTERP, no NEEDED"
           ls -l "$f"
           (cd "$(dirname "$f")" && sha256sum archdesk-server > archdesk-server.sha256 && cat archdesk-server.sha256)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-server
           if-no-files-found: error
