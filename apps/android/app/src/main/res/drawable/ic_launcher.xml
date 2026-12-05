@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder launcher icon: accent gradient tile with a screen glyph. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:pathData="M12,0h24a12,12 0,0 1,12 12v24a12,12 0,0 1,-12 12h-24a12,12 0,0 1,-12 -12v-24a12,12 0,0 1,12 -12z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endColor="#5B4FFF"
+                android:endX="48"
+                android:endY="48"
+                android:startColor="#4F78FF"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,14h24a2,2 0,0 1,2 2v14a2,2 0,0 1,-2 2h-24a2,2 0,0 1,-2 -2v-14a2,2 0,0 1,2 -2zM14,18v10h20v-10zM18,35h12v2h-12z" />
+</vector>

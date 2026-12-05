@@ -19,6 +19,7 @@ archdesk-media-win.workspace = true
 archdesk-session.workspace = true
 archdesk-audio.workspace = true
 archdesk-calls.workspace = true
+archdesk-signal.workspace = true
 tracing.workspace = true
 prost.workspace = true
 getrandom.workspace = true

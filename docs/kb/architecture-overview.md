@@ -1,7 +1,7 @@
 # Architecture overview
 Keywords: crates, modules, process model, threads, service, helper, data flow, controller, host, server
 Files: Cargo.toml (workspace); apps/archdesk/src/main.rs (`main`, `setup_console`, `attach_console`); apps/archdesk/src/cli.rs (`parse`, `run`, `Command`), apps/archdesk/src/cli/platform.rs (Windows command bodies); crates/*; apps/archdesk-server/src/*
-Last verified: 2026-11-28
+Last verified: 2026-11-30
 
 ## Workspace map
 - `crates/proto` - `proto/signaling.proto`, `proto/peer.proto` (prost + protox, no protoc); `version.rs` (`PROTO_VERSION`), `device_id.rs` (9 digits + Luhn), `relay.rs` (UDP relay wire), `auth.rs`, `codec.rs`.
@@ -9,7 +9,9 @@ Last verified: 2026-11-28
 - `crates/session` - platform-independent session core: `session.rs` (state machine, `start`, `Config`, `CAPS`, `Session` struct + `new`; the `impl Session` methods are split by concern into `session/{send,maintain,handshake,inbound,rate,ctrl,events,timers}.rs`: sending/path choice, path upkeep, Noise/PAKE handshake, inbound packets + `on_net`/`on_inner`, frame gate/CC tick/FPS ladder, `on_ctrl`, `on_event`, timers + `run`/`shutdown`), `crypto.rs` (Noise XX, SPAKE2, replay window), `wire.rs` (packet types, channels), `arq.rs`, `cc.rs`, `ice.rs`, `net.rs` (NAT probe), `video.rs` (fragments), `xfer.rs` (files/chat/clipboard bulk), `audio.rs`.
 - `crates/media-win` - Windows media: `win/capture.rs` (DXGI DDA, GDI fallback), `convert.rs` (VideoProcessor BGRA->NV12), `encoder.rs` / `decoder.rs` (Media Foundation), `render.rs` (viewer window, flip swap chain), `live.rs` (`LiveViewer`, `ViewerBackend`), `d3d.rs`, `gpuinfo.rs` (`probe`), `audio.rs` (WASAPI), `bench.rs`; `tile.rs` (zstd tile codec), `view.rs` (coordinate mapping).
 - `crates/audio` - Opus (pure Rust), resampler, jitter buffer, worker.
-- `apps/archdesk` - `ArchDesk.exe` (GUI subsystem; also the CLI): UI (`src/ui/*`), session glue (`session_ui.rs` controller, `session_win.rs` host capture/input + viewer), `signal.rs` + `net_win.rs` (WinHTTP WS), `identity.rs` (DPAPI), service (`service_win.rs`, `service_host.rs`, `service_cli.rs`, `helper_win.rs`, `helper_ipc.rs`, `unattended.rs`), features (`clipboard_win.rs`, `fileman.rs`, `chat_win.rs`, `places.rs`, `host_tray.rs`), `graphics.rs`, `crash.rs`, `strings.rs` (EN/RU table).
+- `crates/signal` - signaling client logic (register + PoW, login, heartbeat, node reports, connect by ID) behind `Transport` / `Hooks` / `LoginIdentity`; used by `apps/archdesk/src/signal.rs` (WinHTTP) and crates/mobile. See android.md.
+- `crates/mobile` - Android core (cdylib, UniFFI -> Kotlin), own cargo workspace (excluded from the root one): rustls/tungstenite transport, controller session, Keystore-wrapped identity seam. App: `apps/android` (Gradle, Compose). See android.md.
+- `apps/archdesk` - `ArchDesk.exe` (GUI subsystem; also the CLI): UI (`src/ui/*`), session glue (`session_ui.rs` controller, `session_win.rs` host capture/input + viewer), `signal.rs` (WinHTTP transport + hooks for `archdesk-signal`) + `net_win.rs` (WinHTTP WS), `identity.rs` (DPAPI), service (`service_win.rs`, `service_host.rs`, `service_cli.rs`, `helper_win.rs`, `helper_ipc.rs`, `unattended.rs`), features (`clipboard_win.rs`, `fileman.rs`, `chat_win.rs`, `places.rs`, `host_tray.rs`), `graphics.rs`, `crash.rs`, `strings.rs` (EN/RU table).
 - `apps/archdesk-server` - axum server: `api.rs` (register, WS), `hub.rs` (presence, routing, resume), `relay.rs` (UDP 8953/8954), `store.rs` (redb), `ratelimit.rs`, `metrics.rs`, `config.rs`; `examples/sigload.rs` (load tool).
 
 ## Process model (one exe, role by arguments)

@@ -290,6 +290,7 @@ pub fn run(ipc: &str, data: &archdesk_config::paths::DataDir) -> Result<ExitCode
                         ToHelper::Mouse(_)
                             | ToHelper::KeyEvent(_)
                             | ToHelper::Special(_)
+                            | ToHelper::Text(_)
                             | ToHelper::ReleaseAll
                     );
                     if inject && last_attach.elapsed() >= Duration::from_millis(100) {
@@ -316,6 +317,7 @@ pub fn run(ipc: &str, data: &archdesk_config::paths::DataDir) -> Result<ExitCode
                             input.key(&k);
                         }
                         ToHelper::Special(s) => input.special(s),
+                        ToHelper::Text(t) => input.text(&t),
                         ToHelper::ReleaseAll => input.release_all(),
                         ToHelper::Indicator {
                             peer,

@@ -31,6 +31,7 @@ message PeerMessage {
     KeyEvent key_event = 23;
     SelectMonitor select_monitor = 24;
     SpecialKey special_key = 25;
+    TextInput text_input = 26;         // 1.18 (capability input.text.v1)
     ChannelOpen channel_open = 30;
     Bye bye = 31;
     CaptureState capture_state = 40;   // 1.3
@@ -222,6 +223,12 @@ message KeyEvent {
   // bit0: key up, bit1: extended key.
   uint32 flags = 2;
 }
+
+// 1.18: text typed on the controller in any language (capability
+// input.text.v1, offered by hosts that type it as Unicode key events).
+// Controllers send it only to hosts that list the capability; Enter,
+// Backspace and shortcuts stay KeyEvents. Older hosts ignore it.
+message TextInput { string text = 1; }
 
 message SelectMonitor { uint32 index = 1; }
 

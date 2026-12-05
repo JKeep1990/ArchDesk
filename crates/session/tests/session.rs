@@ -22,6 +22,10 @@ struct Shared {
     frames: Mutex<Vec<Frame>>,
     mouse: Mutex<Vec<peer::MouseEvent>>,
     keys: Mutex<Vec<peer::KeyEvent>>,
+    /// Host: `TextInput` typed (cap `input.text.v1`).
+    texts: Mutex<Vec<String>>,
+    /// Capabilities the peer announced (`SessionEvent::PeerCaps`).
+    peer_caps: Mutex<Vec<String>>,
     released: AtomicU32,
     bitrate: AtomicU32,
     /// Frame sizes follow the encoder bitrate (measured-output test).
@@ -175,6 +179,9 @@ impl HostInput for FakeInput {
         self.0.keys.lock().unwrap().push(*k);
     }
     fn special(&mut self, _: i32) {}
+    fn text(&mut self, t: &str) {
+        self.0.texts.lock().unwrap().push(t.to_string());
+    }
     fn release_all(&mut self) {
         self.0.released.fetch_add(1, Ordering::Relaxed);
     }
@@ -204,6 +211,11 @@ impl Viewer for FakeViewer {
     }
     fn set_cursor(&mut self, _: u64) {}
     fn set_status(&mut self, _: &str) {}
+    fn event(&mut self, e: &archdesk_session::SessionEvent) {
+        if let archdesk_session::SessionEvent::PeerCaps(c) = e {
+            *self.0.peer_caps.lock().unwrap() = c.clone();
+        }
+    }
 }
 
 // --------------------------------------------------------------- helpers
@@ -3860,4 +3872,92 @@ fn service_style_without_user_and_access_denied() {
         matches!(e, FilesEvent::Listing { ref error, .. } if error.contains("not found")),
         "{e:?}"
     );
+}
+
+/// `TextInput` (cap `input.text.v1`): the controller learns the host's `input.text.v1`, text
+/// in any script reaches the host's injector in order, long text arrives
+/// whole (split into control-sized pieces), and a view-only grant drops it
+/// like any other input.
+#[test]
+fn text_input_reaches_the_host_and_respects_view_only() {
+    let p = pair(0, files(1));
+    let end = Instant::now() + Duration::from_secs(5);
+    while p.shc.peer_caps.lock().unwrap().is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        p.shc
+            .peer_caps
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c == archdesk_session::CAP_TEXT),
+        "host advertises input.text.v1"
+    );
+    let long = "ж👋".repeat(1500);
+    for t in ["Привет, мир", "👋 ok", long.as_str()] {
+        p.shc.inputs.lock().unwrap().push(PeerMessage {
+            body: Some(Pb::TextInput(peer::TextInput { text: t.into() })),
+        });
+    }
+    let end = Instant::now() + Duration::from_secs(5);
+    let want = format!("Привет, мир👋 ok{long}");
+    while p.shh.texts.lock().unwrap().concat().len() < want.len() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let got = p.shh.texts.lock().unwrap().clone();
+    assert_eq!(got[0], "Привет, мир");
+    assert_eq!(got[1], "👋 ok");
+    assert!(got.len() > 3, "long text split: {}", got.len());
+    assert!(got.iter().all(|t| t.len() <= archdesk_session::TEXT_CHUNK));
+    assert_eq!(got.concat(), want);
+    drop(p);
+
+    // View only: text never reaches the injector.
+    let shh = Arc::new(Shared::default());
+    shh.consent_view_only.store(true, Ordering::Relaxed);
+    let shc = Arc::new(Shared::default());
+    let (pa, pb, stop) = lossy_proxy(0);
+    let token = key().to_vec();
+    let (ec, eh) = (
+        Endpoint::bind_at(lo(), None).unwrap(),
+        Endpoint::bind_at(lo(), None).unwrap(),
+    );
+    prime(&ec, pa);
+    prime(&eh, pb);
+    std::thread::sleep(Duration::from_millis(50));
+    let mut h = side(
+        Role::Host,
+        &token,
+        "pw-123456",
+        vec![pb],
+        None,
+        None,
+        Arc::clone(&shh),
+        true,
+        eh,
+    );
+    let mut c = side(
+        Role::Controller,
+        &token,
+        "pw-123456",
+        vec![pa],
+        None,
+        None,
+        Arc::clone(&shc),
+        true,
+        ec,
+    );
+    c.wait("active", |s| matches!(s, Status::Active { .. }));
+    shc.inputs.lock().unwrap().push(PeerMessage {
+        body: Some(Pb::TextInput(peer::TextInput { text: "x".into() })),
+    });
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(
+        shh.texts.lock().unwrap().is_empty(),
+        "text reached the host"
+    );
+    c.handle.send(Command::Close);
+    h.wait("host end", |s| matches!(s, Status::Ended(_)));
+    stop.store(true, Ordering::Relaxed);
 }

@@ -35,6 +35,10 @@ use std::fmt;
 /// video frame id seen and its cumulative video bytes to the inner feedback
 /// channel (older hosts read only the first 13 bytes); the host caps the
 /// video in flight and backs off on stalls. No new messages.
+/// Not a version bump (owner decision 2026-11-30): `TextInput` (peer
+/// message 26) is gated by the capability `input.text.v1` only: text in any
+/// language from the controller, typed by the host as Unicode key events
+/// (Android client soft keyboard). Older hosts ignore it.
 pub const PROTO_VERSION: Version = Version {
     major: 1,
     minor: 17,

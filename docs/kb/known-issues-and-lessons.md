@@ -1,7 +1,7 @@
 # Known issues and lessons
 Keywords: bugs, quirks, Windows, DXGI, RDP, WARP crash, TLS destructor, console, redirect, PowerShell, mojibake, flaky tests, rate limit, NVIDIA MFT, QSV
 Files: apps/archdesk/src/ui/gfx.rs (`release_thread`); apps/archdesk/src/crash.rs; apps/archdesk/src/main.rs (`attach_console`); crates/media-win/src/win/{capture.rs,encoder.rs}; apps/archdesk/src/ui/tests.rs; apps/archdesk/src/signal.rs
-Last verified: 2026-11-28
+Last verified: 2026-11-30
 
 ## Open (see also roadmap-status)
 - Security review (docs/security-review.md): High H1-H3 and Medium M1-M6 fixed 2026-10-17 (tests: `impersonating_host_without_password_proof_is_refused`, `controller_pins_host_key_and_refuses_a_changed_one`, `trust_is_keyed_on_the_authenticated_device_key`, `lockout_follows_the_key_and_counts_parallel_attempts`, `spoofed_source_cannot_take_over_the_path`, `chunk_range_is_checked`, `hostile_fragments_stay_bounded`, `user_created_directory_is_not_trusted`, `service_clipboard_files_use_the_user_identity`, `dlls_load_from_system32_only`, `minidumps_do_not_carry_memory`, `cli_passwords_are_redacted`). Lows L1-L12 open (deny_write prefix check, HS/AD hardening, relay bind HMAC, presence rate, RNG fallback, augmented PAKE, secrets on command line, resume token, ws://).
@@ -35,3 +35,5 @@ Last verified: 2026-11-28
 - Lesson (2026-10-21): never derive the service identity from the installing account. An in-place update run as SYSTEM staged a fresh SYSTEM identity (the portable folder's identity was the user's CurrentUser DPAPI blob) and overwrote the service's: the ID changed. Now: existing service identity kept, unreadable identity = error, never a silent new one (security.md).
 - Flaky: `close_on_lossy_path_reaches_the_peer` (crates/session/tests/session.rs, random loss) failed once in a full parallel run 2026-10-22 and passed alone; rerun before investigating.
 - Fixed 2026-10-22: Settings toggles TRAY, PRESENCE, AUTOSTART and the [calls] ones (ring, do not disturb, join muted, notifier) were drawn but a click did nothing (`settings::click` lists toggle ids explicitly; new toggles must be added there too).
+- CI uses `stable` (rust-toolchain.toml), so a new Rust release can fail CI while the local toolchain is older (2026-11-30: Rust 1.100 added clippy `needless_bool`, hit in `unattended.rs`). Check with a side-by-side toolchain: `rustup toolchain install <ver> --profile minimal -c clippy -c rustfmt`, then `cargo +<ver> clippy --workspace --all-targets -- -D warnings`.
+- `deny.toml` ignores RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, AVX-512 backend only, nightly-only in 4.x; we build on stable). Remove the ignore when ed25519-dalek / x25519-dalek / snow / spake2 move to curve25519-dalek >= 5.1.0.

@@ -1,7 +1,7 @@
 # Features
 Keywords: chat, clipboard, file manager, transfer, resume, audio, microphone, screenshots, favorites, address book, monitors, view-only, keys
-Files: crates/session/src/xfer.rs (bulk, files, chat, clipboard data); apps/archdesk/src/{clipboard_win.rs,fileman.rs,places.rs,chat_win.rs,host_tray.rs,session_ui.rs (screenshots),updates.rs,updates/install.rs,updates/publish.rs}; apps/archdesk/src/ui/update_banner.rs; apps/archdesk/src/ui/{chat.rs,toast.rs}; crates/audio/*; crates/session/src/audio.rs; crates/media-win/src/win/audio.rs; crates/config/src/addressbook.rs
-Last verified: 2026-11-29
+Files: crates/session/src/xfer.rs (bulk, files, chat, clipboard data); apps/archdesk/src/session_win.rs (`WinInput`, `text_inputs`); apps/archdesk/src/{helper_ipc.rs (`ToHelper::Text`),clipboard_win.rs,fileman.rs,places.rs,chat_win.rs,host_tray.rs,session_ui.rs (screenshots),updates.rs,updates/install.rs,updates/publish.rs}; apps/archdesk/src/ui/update_banner.rs; apps/archdesk/src/ui/{chat.rs,toast.rs}; crates/audio/*; crates/session/src/audio.rs; crates/media-win/src/win/audio.rs; crates/config/src/addressbook.rs
+Last verified: 2026-11-30
 
 ## Chat (`chat.v1`)
 - Control-channel messages <= 4 KB (`MAX_CHAT`), history in memory only, "typing..." signal (<= 1 per 2 s).
@@ -39,6 +39,9 @@ Last verified: 2026-11-29
 ## Session controls (toolbar)
 - Quality preset (Auto/Speed/Balance/Quality/Manual), manual bitrate, fps, resolution %, view fit/100 %/fill, monitor switch, view-only, key capture, key combos (Ctrl+Alt+Del, Ctrl+Shift+Esc, PrtScr, Win, Alt+Tab, Esc), dot cursor, screenshot keys, sound/mute/volume/mic, chat, files, screenshot, fullscreen, pin, disconnect, RTT indicator with stats tooltip.
 - Ctrl+Alt+Del works only via the service with `allow_sas`.
+- Host input (`session_win.rs::WinInput`, also in the service helper via `ToHelper::Text` = IPC type 20): `TextInput` (cap `input.text.v1`, no version bump, Android soft keyboard) is typed with `SendInput` `KEYEVENTF_UNICODE` down/up per UTF-16 unit (astral characters = both surrogates in order), `
+`/``/`
+` = Enter and `	` = Tab by scan code, other control characters dropped (`text_inputs`, unit-tested without injecting); same permission as keys (dropped in view-only). Cursor reports (`WinInput::cursor`, 50 ms poll) fire on shape, visibility or position change.
 ## Calls (`calls.v1`)
 - Top-level section in the main window header (with Start a call, in-call pill, missed badge); details and shortcuts in calls.md.
 

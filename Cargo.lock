@@ -63,6 +63,7 @@ dependencies = [
  "archdesk-proto",
  "archdesk-server",
  "archdesk-session",
+ "archdesk-signal",
  "ed25519-dalek",
  "embed-resource",
  "getrandom 0.3.4",
@@ -171,6 +172,17 @@ dependencies = [
  "tracing",
  "tungstenite",
  "x25519-dalek",
+]
+
+[[package]]
+name = "archdesk-signal"
+version = "0.1.0"
+dependencies = [
+ "archdesk-proto",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "prost",
+ "tracing",
 ]
 
 [[package]]

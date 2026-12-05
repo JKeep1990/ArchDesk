@@ -1,5 +1,7 @@
 [workspace]
 resolver = "3"
+# The Android core has its own workspace (NDK targets, rustls/ring); see docs/kb/android.md.
+exclude = ["crates/mobile"]
 members = [
     "crates/proto",
     "crates/audio",
@@ -7,6 +9,7 @@ members = [
     "crates/media-win",
     "crates/session",
     "crates/calls",
+    "crates/signal",
     "apps/archdesk",
     "apps/archdesk-server",
 ]
@@ -17,6 +20,7 @@ default-members = [
     "crates/media-win",
     "crates/session",
     "crates/calls",
+    "crates/signal",
     "apps/archdesk",
     "apps/archdesk-server",
 ]
@@ -37,6 +41,7 @@ archdesk-audio = { path = "crates/audio" }
 archdesk-media-win = { path = "crates/media-win" }
 archdesk-session = { path = "crates/session" }
 archdesk-calls = { path = "crates/calls" }
+archdesk-signal = { path = "crates/signal" }
 
 prost = { version = "0.14", default-features = false, features = ["std", "derive"] }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }

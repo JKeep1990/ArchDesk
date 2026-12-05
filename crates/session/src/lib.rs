@@ -28,8 +28,9 @@ pub mod xfer;
 pub use audio::{AudioCmd, AudioOpts, AudioPolicy, AudioStatus};
 pub use net::{Endpoint, PathKind, WsConnect, WsLink};
 pub use session::{
-    CAP_KEY_ONLY, CAPS, Command, Config, Consent, ConsentAnswer, FrameGate, Handle, HostInput,
-    HostMedia, MediaFactory, NetStats, RESUME_GRACE, RelayParams, Role, RoleParts, SessionEvent,
-    Status, TransportReport, TrustStore, VideoOut, Viewer, ViewerFactory, key_request_interval,
-    pace_bytes_per_ms, rebind_backoff, reconnect_after, reconnect_after_rtt, start,
+    CAP_KEY_ONLY, CAP_TEXT, CAPS, Command, Config, Consent, ConsentAnswer, FrameGate, Handle,
+    HostInput, HostMedia, MediaFactory, NetStats, RESUME_GRACE, RelayParams, Role, RoleParts,
+    SessionEvent, Status, TEXT_CHUNK, TransportReport, TrustStore, VideoOut, Viewer, ViewerFactory,
+    key_request_interval, pace_bytes_per_ms, rebind_backoff, reconnect_after, reconnect_after_rtt,
+    start,
 };

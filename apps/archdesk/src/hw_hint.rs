@@ -74,6 +74,7 @@ pub fn for_server(server_url: &str) -> Vec<u8> {
 }
 
 /// Lowercase hex (`GET /api/v1/register?hw=`).
+#[allow(dead_code)] // the same encoding lives in archdesk_signal::hex (registration)
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }

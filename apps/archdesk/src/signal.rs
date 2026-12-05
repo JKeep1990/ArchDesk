@@ -1,148 +1,26 @@
-//! Minimal signaling client (M3): registration, login, heartbeat, and the
-//! connect-by-ID handshake used by the `--my-id`, `--listen` and
-//! `--connect` commands. The session UI and transport arrive in M2/M3-P2P.
+//! Signaling client for ArchDesk.exe: the shared logic of `archdesk-signal`
+//! (registration with proof of work, login, heartbeat, connect by ID) over
+//! WinHTTP (`net_win`), with this app's hooks (version, hardware hint,
+//! relay-node measurements, UI role) and its DPAPI identity file.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use archdesk_proto::auth;
-use archdesk_proto::codec::{Decoded, decode_signaling, encode_signaling};
-use archdesk_proto::signaling::{
-    self as sig, Candidate, Envelope, RegisterParams, RegisterRequest, RegisterResponse,
-    connect_reject, envelope::Body, error::Code,
-};
-use archdesk_proto::{DeviceId, PROTO_VERSION};
-use ed25519_dalek::Signer;
-use prost::Message as _;
+use archdesk_proto::DeviceId;
+use archdesk_proto::signaling::{self as sig, Candidate, NodeRtt, RelayNode};
+use archdesk_signal as core;
+use ed25519_dalek::SigningKey;
+
+#[cfg(test)]
+use archdesk_proto::signaling::envelope::Body;
 
 use crate::identity::Identity;
 use crate::net_win::{self, WebSocket, WsError};
 
-/// `wss://host/archdesk/ws` -> `https://host/archdesk/api/v1/register`.
-pub fn register_url(ws_url: &str) -> Result<String, String> {
-    let (scheme, rest) = ws_url
-        .split_once("://")
-        .ok_or_else(|| format!("'{ws_url}' is not a URL"))?;
-    let scheme = match scheme.to_ascii_lowercase().as_str() {
-        "wss" | "https" => "https",
-        "ws" | "http" => "http",
-        s => return Err(format!("unsupported scheme '{s}'")),
-    };
-    let base = rest.trim_end_matches('/');
-    let base = base.strip_suffix("/ws").unwrap_or(base);
-    Ok(format!("{scheme}://{base}/api/v1/register"))
-}
-
-fn http_error(status: u16, body: &[u8]) -> String {
-    match sig::Error::decode(body) {
-        Ok(e) if !e.message.is_empty() => {
-            if e.retry_after_ms > 0 {
-                format!(
-                    "server refused (HTTP {status}): {}; retry in {} s",
-                    e.message,
-                    e.retry_after_ms.div_ceil(1000)
-                )
-            } else {
-                format!("server refused (HTTP {status}): {}", e.message)
-            }
-        }
-        _ => format!("server refused (HTTP {status})"),
-    }
-}
-
-/// Registers the identity if it has no ID yet (proof of work, ~1 s) and
-/// persists the ID. Idempotent on the server: the same key gets the same ID.
-pub fn ensure_registered(
-    server: &str,
-    ident: &mut Identity,
-    path: &Path,
-) -> Result<DeviceId, String> {
-    if let Some(id) = ident.device_id {
-        return Ok(id);
-    }
-    let url = register_url(server)?;
-    // 1.16: hardware hint (salted hash; empty for loopback servers) and the
-    // adaptive difficulty for it; one retry when the difficulty rose meanwhile.
-    let hint = crate::hw_hint::for_server(server);
-    let params_url = if hint.is_empty() {
-        url.clone()
-    } else {
-        format!("{url}?hw={}", crate::hw_hint::hex(&hint))
-    };
-    let (ed, x) = (ident.ed25519_pub(), ident.x25519_pub());
-    let mut attempt = 0;
-    let (st, body) = loop {
-        attempt += 1;
-        let (st, body) = net_win::http(&params_url, "GET", "", &[])?;
-        if st != 200 {
-            return Err(http_error(st, &body));
-        }
-        let bits = RegisterParams::decode(body.as_slice())
-            .map_err(|e| format!("bad register params: {e}"))?
-            .pow_bits;
-        let t = Instant::now();
-        let mut start = [0u8; 8];
-        getrandom::fill(&mut start).map_err(|e| e.to_string())?;
-        let nonce = auth::pow_solve(&ed, &x, bits, u64::from_le_bytes(start));
-        tracing::info!(
-            bits,
-            ms = t.elapsed().as_millis() as u64,
-            "proof of work done"
-        );
-        let req = RegisterRequest {
-            ed25519_pub: ed.to_vec(),
-            x25519_pub: x.to_vec(),
-            sig: ident
-                .signing
-                .sign(&auth::register_payload(&ed, &x))
-                .to_bytes()
-                .to_vec(),
-            pow_nonce: nonce,
-            client_ver: env!("CARGO_PKG_VERSION").into(),
-            hw_hint: hint.clone(),
-        };
-        let (st, body) =
-            net_win::http(&url, "POST", "application/x-protobuf", &req.encode_to_vec())?;
-        let pow_refused = st == 403
-            && sig::Error::decode(body.as_slice()).is_ok_and(|e| e.message == "proof of work");
-        if !pow_refused || attempt >= 2 {
-            break (st, body);
-        }
-        tracing::info!("difficulty rose during registration, solving again");
-    };
-    if st != 200 {
-        return Err(http_error(st, &body));
-    }
-    let r = RegisterResponse::decode(body.as_slice())
-        .map_err(|e| format!("bad register response: {e}"))?;
-    let id =
-        DeviceId::from_u32(r.device_id).map_err(|e| format!("server issued an invalid ID: {e}"))?;
-    ident.device_id = Some(id);
-    ident.save(path)?;
-    tracing::info!(%id, existing = r.existing, "registered");
-    Ok(id)
-}
-
-struct Shared {
-    ws: WebSocket,
-    send_lock: Mutex<()>,
-    next_id: AtomicU64,
-}
-
-impl Shared {
-    fn send(&self, body: Body) -> Result<u64, String> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let _g = self.send_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.ws.send(&encode_signaling(id, body))?;
-        Ok(id)
-    }
-}
-
-/// Receives every incoming envelope; None once the connection is lost.
-pub type Sink = Arc<dyn Fn(Option<Envelope>) + Send + Sync>;
+#[cfg(test)]
+use archdesk_signal::register_url;
+pub use archdesk_signal::{ConnectOutcome, Sink, reject_reason};
 
 /// `[ui] presence_visible`: show this PC as online to those who look it up
 /// (default off). Read at every login.
@@ -158,260 +36,126 @@ pub static SERVER_CALL_ACK: std::sync::atomic::AtomicBool =
 pub static PRESENCE_VISIBLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// A logged-in signaling connection with a reader thread and a heartbeat.
-pub struct Signal {
-    shared: Arc<Shared>,
-    /// Some when created by [Signal::connect] (pull mode); None with a sink.
-    rx: Option<Receiver<Envelope>>,
-    /// Dropping it wakes and ends the heartbeat thread (no polling).
-    stop_ping: Option<mpsc::Sender<()>>,
-    /// Same for the relay-node measurement thread (1.9).
-    stop_nodes: Option<mpsc::Sender<()>>,
-    /// Reader and heartbeat threads: joined (bounded) on drop, so every
-    /// WinHTTP handle is closed before the process may exit.
-    threads: Vec<std::thread::JoinHandle<()>>,
-    #[allow(dead_code)] // heartbeat/resume info, used by M4N resume
-    pub welcome: sig::Welcome,
-    pub device_id: DeviceId,
+// ------------------------------------------------------ WinHTTP transport
+
+impl core::WsConn for WebSocket {
+    fn send(&self, data: &[u8]) -> Result<(), String> {
+        WebSocket::send(self, data)
+    }
+    fn recv(&self) -> Result<Option<Vec<u8>>, String> {
+        WebSocket::recv(self)
+    }
+    fn close(&self) {
+        WebSocket::close(self)
+    }
 }
 
-/// Login failure; `Unregistered` means the server does not know this ID
-/// (e.g. a fresh server database) and the caller should register again.
-#[derive(Debug)]
-pub enum LoginError {
-    Unregistered,
-    Other(String),
-}
+struct WinHttp;
 
-impl std::fmt::Display for LoginError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            LoginError::Unregistered => f.write_str("the server does not know this ID"),
-            LoginError::Other(e) => f.write_str(e),
+impl core::Transport for WinHttp {
+    fn http(
+        &self,
+        url: &str,
+        method: &str,
+        content_type: &str,
+        body: &[u8],
+    ) -> Result<(u16, Vec<u8>), String> {
+        net_win::http(url, method, content_type, body)
+    }
+    fn ws_connect(&self, url: &str) -> Result<Box<dyn core::WsConn>, core::WsConnectError> {
+        match WebSocket::connect(url) {
+            Ok(w) => Ok(Box::new(w)),
+            Err(WsError::Http(429)) => Err(core::WsConnectError::RateLimited),
+            Err(e) => Err(core::WsConnectError::Other(e.to_string())),
         }
     }
 }
 
-fn recv_env(ws: &WebSocket) -> Result<Envelope, LoginError> {
-    loop {
-        let m = ws
-            .recv()
-            .map_err(LoginError::Other)?
-            .ok_or_else(|| LoginError::Other("server closed the connection".into()))?;
-        match decode_signaling(&m) {
-            Ok(Decoded::Known(e)) => return Ok(e),
-            Ok(Decoded::Unknown { .. }) => {}
-            Err(e) => return Err(LoginError::Other(e.to_string())),
-        }
+/// This app's facts for the shared signaling code.
+struct WinHooks;
+
+impl core::Hooks for WinHooks {
+    fn client_ver(&self) -> String {
+        env!("CARGO_PKG_VERSION").into()
+    }
+    fn hw_hint(&self, server: &str) -> Vec<u8> {
+        crate::hw_hint::for_server(server)
+    }
+    fn presence_visible(&self) -> bool {
+        PRESENCE_VISIBLE.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn ui_role(&self) -> u32 {
+        UI_ROLE.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn set_relay_nodes(&self, server: &str, nodes: Vec<RelayNode>) {
+        crate::relay_nodes::set_nodes(server, nodes);
+    }
+    fn refresh_nodes(&self) -> Option<Vec<NodeRtt>> {
+        crate::relay_nodes::refresh()
+    }
+    fn connect_node_rtts(&self) -> Vec<NodeRtt> {
+        crate::relay_nodes::for_connect()
     }
 }
 
-impl Signal {
-    /// Pull mode: messages are read with [Signal::recv].
-    pub fn connect(
-        server: &str,
-        ident: &Identity,
-        device_id: DeviceId,
-    ) -> Result<Signal, LoginError> {
-        let (tx, rx) = mpsc::channel();
-        let tx = Mutex::new(tx);
-        let sink: Sink = Arc::new(move |e| {
-            if let Some(e) = e {
-                let _ = tx.lock().unwrap_or_else(|p| p.into_inner()).send(e);
-            }
-        });
-        let mut s = Self::connect_with_sink(server, ident, device_id, sink)?;
-        s.rx = Some(rx);
-        Ok(s)
+fn client() -> &'static core::Client {
+    static C: OnceLock<core::Client> = OnceLock::new();
+    C.get_or_init(|| core::Client {
+        transport: Arc::new(WinHttp),
+        hooks: Arc::new(WinHooks),
+    })
+}
+
+/// The DPAPI identity and its file, as the shared code sees them.
+struct Stored<'a> {
+    ident: &'a mut Identity,
+    path: &'a Path,
+}
+
+impl core::LoginIdentity for Stored<'_> {
+    fn signing(&self) -> &SigningKey {
+        &self.ident.signing
     }
-
-    /// Push mode: every message (and the final None) goes to sink on the reader thread.
-    pub fn connect_with_sink(
-        server: &str,
-        ident: &Identity,
-        device_id: DeviceId,
-        sink: Sink,
-    ) -> Result<Signal, LoginError> {
-        let ws = WebSocket::connect(server).map_err(|e| match e {
-            WsError::Http(429) => {
-                LoginError::Other("rate limited by the server, try again later".into())
-            }
-            e => LoginError::Other(e.to_string()),
-        })?;
-        let shared = Arc::new(Shared {
-            ws,
-            send_lock: Mutex::new(()),
-            next_id: AtomicU64::new(1),
-        });
-        let o = |e: String| LoginError::Other(e);
-        shared
-            .send(Body::Hello(sig::Hello {
-                client_ver: env!("CARGO_PKG_VERSION").into(),
-                proto_ver: Some(PROTO_VERSION.into()),
-                device_id: device_id.get(),
-                resume_token: Vec::new(),
-                presence_visible: PRESENCE_VISIBLE.load(std::sync::atomic::Ordering::Relaxed),
-                ui_role: UI_ROLE.load(std::sync::atomic::Ordering::Relaxed),
-                companion_pub: ident
-                    .cert
-                    .as_ref()
-                    .map(|_| ident.ed25519_pub().to_vec())
-                    .unwrap_or_default(),
-                companion_expires: ident.cert.as_ref().map_or(0, |c| c.expires),
-                companion_sig: ident
-                    .cert
-                    .as_ref()
-                    .map(|c| c.sig.clone())
-                    .unwrap_or_default(),
-                hw_hint: crate::hw_hint::for_server(server),
-            }))
-            .map_err(o)?;
-        let mut env = recv_env(&shared.ws)?;
-        if let Some(Body::Challenge(c)) = &env.body {
-            let s = ident
-                .signing
-                .sign(&auth::auth_payload(&c.nonce, device_id.get()));
-            shared
-                .send(Body::Auth(sig::Auth {
-                    sig: s.to_bytes().to_vec(),
-                }))
-                .map_err(o)?;
-            env = recv_env(&shared.ws)?;
-        }
-        let welcome = match env.body {
-            Some(Body::Welcome(w)) => w,
-            Some(Body::Error(e)) if e.code == Code::NotFound as i32 => {
-                return Err(LoginError::Unregistered);
-            }
-            Some(Body::Error(e)) => {
-                return Err(LoginError::Other(format!("login refused: {}", e.message)));
-            }
-            other => {
-                return Err(LoginError::Other(format!(
-                    "unexpected login reply {other:?}"
-                )));
-            }
-        };
-
-        // 1.9: relay nodes to measure; measured in the background and
-        // reported (NodeReport) so connects can pick with both sides' RTTs.
-        crate::relay_nodes::set_nodes(server, welcome.relay_nodes.clone());
-        let (nstop_tx, nstop_rx) = mpsc::channel::<()>();
-        let nshared = Arc::clone(&shared);
-        let has_nodes = !welcome.relay_nodes.is_empty();
-        let nodes_thread = std::thread::Builder::new()
-            .name("signal-nodes".into())
-            .spawn(move || {
-                if !has_nodes {
-                    return;
-                }
-                loop {
-                    if let Some(rtts) = crate::relay_nodes::refresh()
-                        && nshared
-                            .send(Body::NodeReport(sig::NodeReport { rtts }))
-                            .is_err()
-                    {
-                        break;
-                    }
-                    match nstop_rx.recv_timeout(Duration::from_secs(10)) {
-                        Err(RecvTimeoutError::Timeout) => {}
-                        _ => break,
-                    }
-                }
-            })
-            .map_err(|e| LoginError::Other(e.to_string()))?;
-        let reader = Arc::clone(&shared);
-        let rx_thread = std::thread::Builder::new()
-            .name("signal-rx".into())
-            .spawn(move || {
-                while let Ok(e) = recv_env(&reader.ws) {
-                    if !matches!(e.body, Some(Body::Pong(_))) {
-                        sink(Some(e));
-                    }
-                }
-                sink(None);
-            })
-            .map_err(|e| LoginError::Other(e.to_string()))?;
-        let pinger = Arc::clone(&shared);
-        let every = Duration::from_secs(u64::from(welcome.heartbeat_s.clamp(5, 60)));
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let ping_thread = std::thread::Builder::new()
-            .name("signal-ping".into())
-            .spawn(move || {
-                // Sleeps until the next heartbeat or until the Signal is dropped.
-                while let Err(RecvTimeoutError::Timeout) = stop_rx.recv_timeout(every) {
-                    let t = archdesk_config::now_ms();
-                    if pinger.send(Body::Ping(sig::Ping { t })).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(|e| LoginError::Other(e.to_string()))?;
-        Ok(Signal {
-            shared,
-            rx: None,
-            stop_ping: Some(stop_tx),
-            stop_nodes: Some(nstop_tx),
-            threads: vec![rx_thread, ping_thread, nodes_thread],
-            welcome,
-            device_id,
+    fn x25519_pub(&self) -> [u8; 32] {
+        self.ident.x25519_pub()
+    }
+    fn companion(&self) -> Option<core::Companion> {
+        self.ident.cert.as_ref().map(|c| core::Companion {
+            expires: c.expires,
+            sig: c.sig.clone(),
         })
     }
-
-    pub fn send(&self, body: Body) -> Result<u64, String> {
-        self.shared.send(body)
+    fn device_id(&self) -> Option<DeviceId> {
+        self.ident.device_id
     }
-
-    /// Next message other than Pong, or `None` on timeout / disconnect.
-    pub fn recv(&self, timeout: Duration) -> Result<Option<Envelope>, String> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let Some(rx) = &self.rx else {
-                return Err("signal is in push mode".into());
-            };
-            match rx.recv_timeout(left) {
-                Ok(Envelope {
-                    body: Some(Body::Pong(_)),
-                    ..
-                }) => continue,
-                Ok(e) => return Ok(Some(e)),
-                Err(RecvTimeoutError::Timeout) => return Ok(None),
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err("signaling connection lost".into());
-                }
-            }
-        }
+    fn set_device_id(&mut self, id: Option<DeviceId>) {
+        self.ident.device_id = id;
+    }
+    fn save(&self) -> Result<(), String> {
+        self.ident.save(self.path)
     }
 }
 
-impl Drop for Signal {
-    /// Closes the WebSocket and waits (at most 3 s) for the reader and the
-    /// heartbeat thread. Returning from `main` while the reader was still
-    /// inside WinHTTP (TLS teardown of the closed socket) let process exit
-    /// race WinHTTP's own cleanup: the process died with 0xC000000D in
-    /// KERNELBASE (RaiseException) right after "connect ... failed".
-    fn drop(&mut self) {
-        self.shared.ws.close();
-        drop(self.stop_ping.take());
-        drop(self.stop_nodes.take());
-        let deadline = Instant::now() + Duration::from_secs(3);
-        for t in std::mem::take(&mut self.threads) {
-            while !t.is_finished() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            if t.is_finished() {
-                let _ = t.join();
-            }
-        }
-    }
+// ------------------------------------------------------------------- API
+
+/// Registers the identity if it has no ID yet (proof of work, ~1 s) and
+/// persists the ID. Idempotent on the server: the same key gets the same ID.
+pub fn ensure_registered(
+    server: &str,
+    ident: &mut Identity,
+    path: &Path,
+) -> Result<DeviceId, String> {
+    core::ensure_registered(client(), server, &mut Stored { ident, path })
 }
 
-/// Threads still running (tests).
-#[cfg(test)]
-impl Signal {
-    fn threads_running(&self) -> usize {
-        self.threads.iter().filter(|t| !t.is_finished()).count()
+/// A logged-in signaling connection with a reader thread and a heartbeat
+/// (`archdesk_signal::Signal` over WinHTTP).
+pub struct Signal(core::Signal);
+
+impl std::ops::Deref for Signal {
+    type Target = core::Signal;
+    fn deref(&self) -> &core::Signal {
+        &self.0
     }
 }
 
@@ -427,47 +171,16 @@ pub fn login_with(
     ident_path: &Path,
     sink: Option<Sink>,
 ) -> Result<Signal, String> {
-    let connect = |ident: &Identity, id| match &sink {
-        Some(s) => Signal::connect_with_sink(server, ident, id, Arc::clone(s)),
-        None => Signal::connect(server, ident, id),
-    };
-    let id = ensure_registered(server, ident, ident_path)?;
-    match connect(ident, id) {
-        Ok(s) => Ok(s),
-        // A companion never registers: the service owns the ID.
-        Err(LoginError::Unregistered) if ident.cert.is_some() => {
-            Err("the service's ID is not known to the server".into())
-        }
-        Err(LoginError::Unregistered) => {
-            tracing::warn!(%id, "server does not know this ID; registering again");
-            ident.device_id = None;
-            let id = ensure_registered(server, ident, ident_path)?;
-            connect(ident, id).map_err(|e| e.to_string())
-        }
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-pub fn reject_reason(r: i32) -> &'static str {
-    match connect_reject::Reason::try_from(r) {
-        Ok(connect_reject::Reason::Offline) => "the remote device is offline",
-        Ok(connect_reject::Reason::Declined) => "declined by the remote side",
-        Ok(connect_reject::Reason::Busy) => "the remote device is busy",
-        Ok(connect_reject::Reason::RateLimited) => "rate limited",
-        Ok(connect_reject::Reason::IncompatibleVersion) => "incompatible versions",
-        Ok(connect_reject::Reason::Timeout) => "the remote device did not answer",
-        Ok(connect_reject::Reason::Cancelled) => "cancelled",
-        _ => "rejected",
-    }
-}
-
-/// Outcome of a connect-by-ID signaling handshake.
-#[derive(Debug)]
-pub struct ConnectOutcome {
-    pub setup: Duration,
-    pub remote_candidates: Vec<Candidate>,
-    pub session_token: Vec<u8>,
-    pub relay: Option<sig::RelayInfo>,
+    core::login_with(
+        client(),
+        server,
+        &mut Stored {
+            ident,
+            path: ident_path,
+        },
+        sink,
+    )
+    .map(Signal)
 }
 
 /// Controller side: ConnectRequest -> ConnectAck (token, relay) -> ConnectAnswer (host candidates).
@@ -478,52 +191,7 @@ pub fn connect_to(
     candidates: Vec<Candidate>,
     timeout: Duration,
 ) -> Result<ConnectOutcome, String> {
-    let t0 = Instant::now();
-    let rq = s.send(Body::ConnectRequest(sig::ConnectRequest {
-        target_id: target.get(),
-        noise_pub,
-        candidates,
-        caps: vec!["session.v1".into()],
-        node_rtts: crate::relay_nodes::for_connect(),
-    }))?;
-    let mut ack: Option<sig::ConnectAck> = None;
-    let mut remote = Vec::new();
-    loop {
-        let left = timeout.saturating_sub(t0.elapsed());
-        let Some(e) = s.recv(left)? else {
-            return Err("timed out waiting for the remote side".into());
-        };
-        match e.body {
-            Some(Body::ConnectAck(a)) if e.id == rq => ack = Some(a),
-            Some(Body::Error(err)) if e.id == rq => {
-                return Err(if err.retry_after_ms > 0 {
-                    format!(
-                        "{} (retry in {} s)",
-                        err.message,
-                        err.retry_after_ms.div_ceil(1000)
-                    )
-                } else {
-                    err.message
-                });
-            }
-            Some(Body::ConnectReject(r)) => return Err(reject_reason(r.reason).into()),
-            Some(Body::CandidateUpdate(c)) => remote.extend(c.candidate),
-            Some(Body::ConnectAnswer(a))
-                if ack.as_ref().map(|k| k.session_token.as_slice())
-                    == Some(a.session_token.as_slice()) =>
-            {
-                remote.extend(a.candidates);
-                let ack = ack.take().unwrap_or_default();
-                return Ok(ConnectOutcome {
-                    setup: t0.elapsed(),
-                    remote_candidates: remote,
-                    session_token: ack.session_token,
-                    relay: ack.relay,
-                });
-            }
-            _ => {}
-        }
-    }
+    core::connect_to(&s.0, target, noise_pub, candidates, timeout)
 }
 
 /// Host side: `on_request` decides on each IncomingRequest (answer candidates,
@@ -531,50 +199,20 @@ pub fn connect_to(
 pub fn serve_incoming(
     s: &Signal,
     until: Option<Instant>,
-    mut on_request: impl FnMut(&sig::IncomingRequest) -> Option<Vec<Candidate>>,
-    mut on_event: impl FnMut(String),
+    on_request: impl FnMut(&sig::IncomingRequest) -> Option<Vec<Candidate>>,
+    on_event: impl FnMut(String),
 ) -> Result<(), String> {
-    loop {
-        let wait = match until {
-            Some(u) => {
-                let left = u.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Ok(());
-                }
-                left.min(Duration::from_secs(1))
-            }
-            None => Duration::from_secs(1),
-        };
-        let Some(e) = s.recv(wait)? else { continue };
-        match e.body {
-            Some(Body::IncomingRequest(r)) => {
-                let from = DeviceId::from_u32(r.from_id)
-                    .map_or_else(|_| r.from_id.to_string(), |d| d.to_string());
-                match on_request(&r) {
-                    Some(candidates) => {
-                        on_event(format!("incoming request from {from}"));
-                        s.send(Body::ConnectAnswer(sig::ConnectAnswer {
-                            session_token: r.session_token,
-                            candidates,
-                        }))?;
-                    }
-                    None => {
-                        on_event(format!("busy: rejected a request from {from}"));
-                        s.send(Body::ConnectReject(sig::ConnectReject {
-                            session_token: r.session_token,
-                            reason: connect_reject::Reason::Busy as i32,
-                        }))?;
-                    }
-                }
-            }
-            Some(Body::ConnectReject(r)) => {
-                on_event(format!("request ended: {}", reject_reason(r.reason)))
-            }
-            Some(Body::Error(err)) => on_event(format!("server error: {}", err.message)),
-            _ => {}
-        }
+    core::serve_incoming(&s.0, until, on_request, on_event)
+}
+
+/// Threads still running (tests).
+#[cfg(test)]
+impl Signal {
+    fn threads_running(&self) -> usize {
+        self.threads.iter().filter(|t| !t.is_finished()).count()
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

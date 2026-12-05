@@ -38,6 +38,8 @@ pub enum ToHelper {
     Mouse(peer::MouseEvent),
     KeyEvent(peer::KeyEvent),
     Special(i32),
+    /// `TextInput` (cap `input.text.v1`): text typed as Unicode key events.
+    Text(String),
     ReleaseAll,
     /// Session indicator for the logged-on user.
     Indicator {
@@ -256,6 +258,7 @@ impl ToHelper {
                 (18, b)
             }
             ToHelper::ChatTyping => (19, vec![]),
+            ToHelper::Text(t) => (20, t.as_bytes().to_vec()),
         }
     }
 
@@ -321,6 +324,9 @@ impl ToHelper {
                 }
             }
             19 => ToHelper::ChatTyping,
+            20 => {
+                ToHelper::Text(String::from_utf8_lossy(&b[..b.len().min(16 * 1024)]).into_owned())
+            }
             _ => return Err(bad("unknown message to helper")),
         })
     }
@@ -638,6 +644,26 @@ mod tests {
             let _ = ToHelper::decode(ty, &b);
             let _ = FromHelper::decode(ty, &b);
             let _ = read_msg(&mut b.as_slice());
+        }
+    }
+
+    /// `TextInput` (cap `input.text.v1`) to the helper (service sessions): any script and
+    /// emoji survive the pipe frame.
+    #[test]
+    fn text_input_round_trips() {
+        let to = [
+            ToHelper::Text("Привет, 世界 👋\r\n".into()),
+            ToHelper::Text(String::new()),
+        ];
+        let mut buf = Vec::new();
+        for m in &to {
+            send_to_helper(&mut buf, m).unwrap();
+        }
+        let mut r = buf.as_slice();
+        for m in &to {
+            let (t, b) = read_msg(&mut r).unwrap().unwrap();
+            assert_eq!(t, 20);
+            assert_eq!(&ToHelper::decode(t, &b).unwrap(), m);
         }
     }
 }

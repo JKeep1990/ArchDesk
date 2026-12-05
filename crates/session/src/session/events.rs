@@ -323,7 +323,17 @@ impl Session {
                     && self.phase == Phase::Active
                     && let Some(b) = m.body
                 {
-                    self.send_ctrl(b);
+                    match b {
+                        // `input.text.v1`: long text goes as several messages.
+                        Pb::TextInput(t) => {
+                            for part in ctrl::split_text(&t.text, TEXT_CHUNK) {
+                                self.send_ctrl(Pb::TextInput(peer::TextInput {
+                                    text: part.into(),
+                                }));
+                            }
+                        }
+                        b => self.send_ctrl(b),
+                    }
                 }
             }
             Ev::ViewerClosed(err) => {

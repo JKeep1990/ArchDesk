@@ -345,7 +345,7 @@ impl Session {
             }
             (Role::Controller, Pb::CursorPos(c)) => {
                 if let Some(v) = &self.viewer_tx {
-                    let _ = v.send(ViewerMsg::Cursor(c.shape_id));
+                    let _ = v.send(ViewerMsg::Cursor(c));
                 }
             }
             (Role::Host, msg) if self.phase == Phase::Active => match msg {
@@ -362,6 +362,11 @@ impl Session {
                 Pb::SpecialKey(k) if self.input_allowed => {
                     if let Some(i) = self.input.as_mut() {
                         i.special(k.key);
+                    }
+                }
+                Pb::TextInput(t) if self.input_allowed => {
+                    if let Some(i) = self.input.as_mut() {
+                        i.text(&t.text);
                     }
                 }
                 Pb::SelectMonitor(m) => self.media(MediaCmd::Monitor(m.index)),
@@ -401,5 +406,50 @@ impl Session {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// Splits text into pieces of at most `max` UTF-8 bytes on character
+/// boundaries (a `TextInput` must fit one control message).
+pub(super) fn split_text(s: &str, max: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(max.max(4));
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_input_splits_on_char_boundaries() {
+        assert_eq!(split_text("abc", TEXT_CHUNK), vec!["abc"]);
+        assert!(split_text("", TEXT_CHUNK).is_empty());
+        let long = "я👋a".repeat(1000);
+        let parts = split_text(&long, TEXT_CHUNK);
+        assert!(parts.len() > 1);
+        assert!(parts.iter().all(|p| !p.is_empty() && p.len() <= TEXT_CHUNK));
+        assert_eq!(parts.concat(), long);
+        // Every piece encodes within one control message.
+        for p in parts {
+            let m = PeerMessage {
+                body: Some(Pb::TextInput(peer::TextInput { text: p.into() })),
+            };
+            assert!(m.encode_to_vec().len() <= MAX_INNER - 5);
+        }
+    }
+
+    #[test]
+    fn hosts_advertise_text_input() {
+        assert!(CAPS.contains(&CAP_TEXT));
+        assert_eq!(CAP_TEXT, "input.text.v1");
     }
 }

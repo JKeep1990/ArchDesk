@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ArchDesk</string>
+    <string name="tagline">Control a remote PC</string>
+
+    <!-- Home -->
+    <string name="your_id">Your ID</string>
+    <string name="no_id">Not registered yet</string>
+    <string name="id_copied">ID copied</string>
+    <string name="copy">Copy</string>
+    <string name="connect_title">Connect</string>
+    <string name="remote_id">Remote ID</string>
+    <string name="id_hint">000 000 000</string>
+    <string name="password">Password</string>
+    <string name="password_hint">Password shown on the remote PC</string>
+    <string name="show_password">Show password</string>
+    <string name="remember_password">Remember password</string>
+    <string name="connect">Connect</string>
+    <string name="reconnect">Reconnect</string>
+    <string name="favourites">Favourites</string>
+    <string name="recent">Recent</string>
+    <string name="empty_recent">No connections yet</string>
+    <string name="empty_favourites">Star a recent connection to keep it here</string>
+    <string name="add_favourite">Add to favourites</string>
+    <string name="remove_favourite">Remove from favourites</string>
+    <string name="remove">Remove</string>
+    <string name="password_saved">password saved</string>
+    <string name="server">Server</string>
+    <string name="server_not_set">Server not set</string>
+    <string name="server_hint">wss://host/path/ws</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="settings">Settings</string>
+
+    <!-- Session states -->
+    <string name="st_connecting">Connecting…</string>
+    <string name="st_authenticating">Checking the password…</string>
+    <string name="st_waiting_consent">Waiting for the remote user to accept…</string>
+    <string name="st_connected">Connected</string>
+    <string name="st_reconnecting">Reconnecting…</string>
+    <string name="st_waiting_video">Waiting for the picture…</string>
+
+    <!-- Viewer -->
+    <string name="mode_touchpad">Touchpad</string>
+    <string name="mode_direct">Direct touch</string>
+    <string name="keyboard">Keyboard</string>
+    <string name="extra_keys">Extra keys</string>
+    <string name="quality">Quality</string>
+    <string name="q_auto">Auto</string>
+    <string name="q_speed">Speed</string>
+    <string name="q_balance">Balance</string>
+    <string name="q_quality">Quality</string>
+    <string name="monitor">Monitor</string>
+    <string name="monitor_n">Monitor %1$d</string>
+    <string name="monitor_primary">primary</string>
+    <string name="stats">Statistics</string>
+    <string name="clipboard">Clipboard</string>
+    <string name="clip_send">Send the phone clipboard to the PC</string>
+    <string name="clip_auto">Text you copy on the phone or the PC during the session is shared automatically when the PC allows it.</string>
+    <string name="clip_sent">Clipboard sent to the PC</string>
+    <string name="clip_empty">The phone clipboard is empty</string>
+    <string name="chat">Chat</string>
+    <string name="chat_hint">Message</string>
+    <string name="chat_empty">No messages yet</string>
+    <string name="chat_typing">typing…</string>
+    <string name="send">Send</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="disconnect_q">Disconnect from %1$s?</string>
+    <string name="left_click">Left click</string>
+    <string name="double_click">Double click</string>
+    <string name="right_click">Right click</string>
+    <string name="hold_left">Hold the left button</string>
+    <string name="fit_screen">Fit to screen</string>
+    <string name="hide_toolbar">Hide toolbar</string>
+    <string name="show_toolbar">Show toolbar</string>
+    <string name="view_only">View only: the remote PC does not accept input</string>
+    <string name="text_fallback">This PC accepts only Latin letters from the phone. Update ArchDesk on the PC to type in any language.</string>
+    <string name="err_tile_codec">The remote PC sends a video format this app cannot show yet (tile codec)</string>
+    <string name="unit_ms">%1$d ms</string>
+</resources>

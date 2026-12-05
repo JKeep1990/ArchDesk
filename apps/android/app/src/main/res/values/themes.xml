@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window background = ArchDesk dark `canvas` (no white flash before Compose draws). -->
+    <style name="Theme.ArchDesk" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:statusBarColor">@color/canvas</item>
+        <item name="android:navigationBarColor">@color/canvas</item>
+    </style>
+    <color name="canvas">#0B0E18</color>
+</resources>

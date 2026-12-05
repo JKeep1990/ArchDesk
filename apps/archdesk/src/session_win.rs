@@ -14,7 +14,7 @@ use archdesk_media_win::win::live::HostVideo;
 use archdesk_proto::DeviceId;
 use archdesk_proto::peer::{self};
 use archdesk_proto::signaling::{Candidate, RelayInfo};
-use archdesk_session::net::{parse_candidates, relay_udp_addr, relay_ws_url};
+use archdesk_session::net::{parse_candidates, relay_udp_addr};
 use archdesk_session::session::RelayParams;
 use archdesk_session::xfer::{HostPolicy, PathPolicy};
 use archdesk_session::{
@@ -381,7 +381,8 @@ pub struct WinInput {
     rect: Arc<Mutex<Option<Rect>>>,
     buttons: u32,
     keys: HashSet<(u16, bool)>,
-    last_cursor: Option<(u64, bool)>,
+    /// Last reported (shape, visible, x, y): a report only when one changes.
+    last_cursor: Option<(u64, bool, u32, u32)>,
     std_cursors: Vec<(isize, u64)>,
 }
 
@@ -434,6 +435,55 @@ fn key_input(scan: u16, extended: bool, up: bool) -> INPUT {
             },
         },
     }
+}
+
+/// One `KEYEVENTF_UNICODE` key event for a UTF-16 unit.
+fn unicode_input(unit: u16, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: 0,
+                wScan: unit,
+                dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// The INPUT sequence that types `text` (`TextInput`, cap `input.text.v1`): every UTF-16
+/// unit as a Unicode key down + up (a character outside the BMP is its two
+/// surrogate units in order, which the target window receives as one
+/// character); a line break (`\r\n`, `\r` or `\n`) is an Enter key press and
+/// a tab a Tab key press by scan code; other control characters are dropped.
+pub(crate) fn text_inputs(text: &str) -> Vec<INPUT> {
+    let mut v = Vec::with_capacity(text.len() * 2);
+    let mut after_cr = false;
+    for c in text.chars() {
+        match c {
+            '\n' if after_cr => {}
+            '\r' | '\n' => {
+                v.push(key_input(0x1C, false, false));
+                v.push(key_input(0x1C, false, true));
+            }
+            '\t' => {
+                v.push(key_input(0x0F, false, false));
+                v.push(key_input(0x0F, false, true));
+            }
+            c if c.is_control() => {}
+            c => {
+                let mut units = [0u16; 2];
+                for &u in c.encode_utf16(&mut units).iter() {
+                    v.push(unicode_input(u, false));
+                    v.push(unicode_input(u, true));
+                }
+            }
+        }
+        after_cr = c == '\r';
+    }
+    v
 }
 
 impl WinInput {
@@ -544,6 +594,10 @@ impl HostInput for WinInput {
         }
     }
 
+    fn text(&mut self, text: &str) {
+        send_inputs(&text_inputs(text));
+    }
+
     fn release_all(&mut self) {
         let mut v: Vec<INPUT> = self
             .keys
@@ -586,20 +640,24 @@ impl HostInput for WinInput {
             .iter()
             .find(|(h, _)| *h == ci.hCursor as isize)
             .map_or(32512, |(_, id)| *id);
-        let cur = (if visible { id } else { 0 }, visible);
-        if self.last_cursor == Some(cur) {
-            return None;
-        }
-        self.last_cursor = Some(cur);
+        let shape = if visible { id } else { 0 };
         let (l, t, r, b) = self.screen_rect();
         let n = |p: i32, a: i32, z: i32| {
             (i64::from((p - a).clamp(0, (z - a).max(1))) * 65535 / i64::from((z - a).max(1))) as u32
         };
+        let (x, y) = (n(ci.ptScreenPos.x, l, r), n(ci.ptScreenPos.y, t, b));
+        // Position changes too (polled ~20 Hz): controllers that draw the
+        // cursor themselves (Android touchpad mode) follow the host's mouse.
+        let cur = (shape, visible, x, y);
+        if self.last_cursor == Some(cur) {
+            return None;
+        }
+        self.last_cursor = Some(cur);
         Some(peer::CursorPos {
-            x: n(ci.ptScreenPos.x, l, r),
-            y: n(ci.ptScreenPos.y, t, b),
+            x,
+            y,
             visible,
-            shape_id: cur.0,
+            shape_id: shape,
         })
     }
 }
@@ -639,20 +697,7 @@ pub fn advertised(ep: &Endpoint, opts: &SessionOpts) -> Vec<Candidate> {
 }
 
 pub fn relay_params(server: &str, relay: Option<&RelayInfo>, side: u8) -> Option<RelayParams> {
-    let r = relay?;
-    Some(RelayParams {
-        token: r.relay_token.as_slice().try_into().ok()?,
-        udp: relay_udp_addr(&r.udp_addr, server),
-        // A relay-only node has no WebSocket relay (wss_path then points at
-        // the primary's, allocated alongside as the TCP fallback).
-        ws_url: (!r.wss_path.is_empty())
-            .then(|| relay_ws_url(server, &r.wss_path, side))
-            .flatten(),
-        node_id: r.node_id,
-        node_name: r.node_name.clone(),
-        ticket: (!r.ticket.is_empty()).then(|| r.ticket.clone()),
-        bind_key: r.bind_key.as_slice().try_into().ok(),
-    })
+    RelayParams::from_info(server, relay, side)
 }
 
 /// Helpers that live while a session is active: clipboard sync (both roles),
@@ -925,4 +970,66 @@ pub fn start_host(
         *c = Some(h.clone());
     }
     h
+}
+
+#[cfg(test)]
+mod text_input_tests {
+    use super::*;
+
+    /// (unit or scan code, flags) of each key event, without injecting.
+    fn events(t: &str) -> Vec<(u16, u32)> {
+        text_inputs(t)
+            .iter()
+            .map(|i| {
+                assert_eq!(i.r#type, INPUT_KEYBOARD);
+                // SAFETY: keyboard inputs only (checked above).
+                let k = unsafe { i.Anonymous.ki };
+                assert_eq!(k.wVk, 0);
+                (k.wScan, k.dwFlags)
+            })
+            .collect()
+    }
+
+    const DOWN: u32 = KEYEVENTF_UNICODE;
+    const UP: u32 = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+
+    #[test]
+    fn cyrillic_is_unicode_down_up_per_char() {
+        assert_eq!(
+            events("Пр"),
+            vec![(0x41F, DOWN), (0x41F, UP), (0x440, DOWN), (0x440, UP)]
+        );
+    }
+
+    #[test]
+    fn astral_characters_go_as_surrogate_pairs() {
+        // U+1F44B WAVING HAND = D83D DC4B.
+        assert_eq!(
+            events("👋"),
+            vec![(0xD83D, DOWN), (0xD83D, UP), (0xDC4B, DOWN), (0xDC4B, UP)]
+        );
+    }
+
+    #[test]
+    fn line_breaks_and_tabs_are_keys_controls_dropped() {
+        let enter = [
+            (0x1C, KEYEVENTF_SCANCODE),
+            (0x1C, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        ];
+        let tab = [
+            (0x0F, KEYEVENTF_SCANCODE),
+            (0x0F, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        ];
+        let a = [(u16::from(b'a'), DOWN), (u16::from(b'a'), UP)];
+        let mut want = Vec::new();
+        want.extend_from_slice(&a);
+        want.extend_from_slice(&enter);
+        want.extend_from_slice(&enter);
+        want.extend_from_slice(&tab);
+        want.extend_from_slice(&enter);
+        want.extend_from_slice(&a);
+        // "\r\n" is one Enter, "\n" another, "\x07" (bell) is dropped.
+        assert_eq!(events("a\r\n\n\t\r\x07a"), want);
+        assert!(events("").is_empty());
+    }
 }

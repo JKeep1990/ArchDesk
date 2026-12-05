@@ -199,4 +199,21 @@ mod tests {
         assert_eq!(decode_peer(&bytes).unwrap(), Decoded::Known(body));
         assert_eq!(decode_peer(&[]).unwrap(), Decoded::Unknown { id: 0 });
     }
+
+    /// `TextInput` (cap `input.text.v1`): any script plus astral characters survive the round
+    /// trip; a build without the message (older host) sees an empty body and
+    /// ignores it (an unknown oneof member is skipped).
+    #[test]
+    fn text_input_roundtrip_and_old_peers_ignore_it() {
+        let text = "Привет, 世界 👋\u{1F600}".to_string();
+        let body = peer_message::Body::TextInput(peer::TextInput { text });
+        let bytes = encode_peer(body.clone());
+        assert_eq!(decode_peer(&bytes).unwrap(), Decoded::Known(body));
+        // Field 26, wire type 2: tag (26 << 3) | 2 = 210 -> varint 0xD2 0x01.
+        assert_eq!(&bytes[..2], &[0xD2, 0x01]);
+        // A future oneof member (field 99, unknown here) decodes to Unknown,
+        // exactly what a 1.17 host sees for `TextInput`.
+        let future = [0x9A, 0x06, 2, 0x0A, 0x00];
+        assert_eq!(decode_peer(&future).unwrap(), Decoded::Unknown { id: 0 });
+    }
 }

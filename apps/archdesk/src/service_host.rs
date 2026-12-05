@@ -498,6 +498,9 @@ impl HostInput for ProxyInput {
         }
         self.bus.send(&ToHelper::Special(key));
     }
+    fn text(&mut self, text: &str) {
+        self.bus.send(&ToHelper::Text(text.to_string()));
+    }
     fn release_all(&mut self) {
         self.bus.send(&ToHelper::ReleaseAll);
     }

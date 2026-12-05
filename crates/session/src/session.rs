@@ -61,6 +61,12 @@ const BASE_RTT_WINDOW: Duration = Duration::from_secs(120);
 /// The controller appends the highest frame id seen and cumulative video
 /// bytes to `CH_FEEDBACK` (1.17); the host then caps the data in flight.
 pub const CAP_FLIGHT: &str = "net.flight.v1";
+/// Peer capability (`TextInput`, no version bump): the host types `TextInput` as Unicode key events;
+/// controllers send text only to hosts that list it.
+pub const CAP_TEXT: &str = "input.text.v1";
+/// Largest `TextInput.text` in one control message (UTF-8 bytes): longer
+/// text is split on character boundaries by the controller.
+pub const TEXT_CHUNK: usize = 1024;
 /// Re-learn the srflx mapping this often (mapping change -> new checks).
 const REGATHER: Duration = Duration::from_secs(30);
 /// Both sides start an agreed check round this long after the offer.
@@ -173,6 +179,32 @@ pub struct RelayParams {
     pub bind_key: Option<[u8; 16]>,
 }
 
+impl RelayParams {
+    /// The relay of a signaling `RelayInfo` for this side
+    /// (`archdesk_proto::relay::SIDE_*`): UDP address (empty = the signaling
+    /// host, port 8953), WebSocket fallback URL, node and bind key.
+    pub fn from_info(
+        server: &str,
+        relay: Option<&archdesk_proto::signaling::RelayInfo>,
+        side: u8,
+    ) -> Option<RelayParams> {
+        let r = relay?;
+        Some(RelayParams {
+            token: r.relay_token.as_slice().try_into().ok()?,
+            udp: crate::net::relay_udp_addr(&r.udp_addr, server),
+            // A relay-only node has no WebSocket relay (wss_path then points at
+            // the primary's, allocated alongside as the TCP fallback).
+            ws_url: (!r.wss_path.is_empty())
+                .then(|| crate::net::relay_ws_url(server, &r.wss_path, side))
+                .flatten(),
+            node_id: r.node_id,
+            node_name: r.node_name.clone(),
+            ticket: (!r.ticket.is_empty()).then(|| r.ticket.clone()),
+            bind_key: r.bind_key.as_slice().try_into().ok(),
+        })
+    }
+}
+
 /// One encoded video access unit from the host's media pipeline.
 pub struct VideoOut {
     pub data: Vec<u8>,
@@ -215,6 +247,9 @@ pub trait HostInput: Send {
     fn mouse(&mut self, m: &peer::MouseEvent);
     fn key(&mut self, k: &peer::KeyEvent);
     fn special(&mut self, key: i32);
+    /// Text in any language (`TextInput`, cap `input.text.v1`; at most [`TEXT_CHUNK`]
+    /// bytes per call); hosts without Unicode input ignore it.
+    fn text(&mut self, _text: &str) {}
     /// Releases every key/button pressed by the remote side.
     fn release_all(&mut self);
     /// Current cursor (polled ~20 Hz); `None` = unchanged/unknown.
@@ -228,6 +263,10 @@ pub trait Viewer {
     /// Pumps window messages; `None` once the user closed the window.
     fn pump(&mut self) -> Option<Vec<PeerMessage>>;
     fn set_cursor(&mut self, shape: u64);
+    /// The host's cursor position (`0..65535` over the shared screen), sent
+    /// with every `CursorPos` before [`Viewer::set_cursor`]; viewers that draw
+    /// the remote cursor themselves (Android) use it.
+    fn cursor_pos(&mut self, _c: &peer::CursorPos) {}
     fn set_status(&mut self, text: &str);
     /// The host reports why there is (no) image.
     fn host_state(&mut self, _s: &peer::CaptureState) {}
@@ -490,7 +529,7 @@ pub enum SessionEvent {
 }
 
 /// Capabilities this build offers in `PeerHello`.
-pub const CAPS: [&str; 11] = [
+pub const CAPS: [&str; 12] = [
     "video.h264",
     "video.tile",
     "input.v1",
@@ -502,6 +541,7 @@ pub const CAPS: [&str; 11] = [
     audio::CAP_OUT,
     audio::CAP_IN,
     CAP_FLIGHT,
+    CAP_TEXT,
 ];
 
 /// Commands from the UI (toolbar).
@@ -544,7 +584,7 @@ enum MediaCmd {
 enum ViewerMsg {
     Config(peer::VideoConfig),
     Frame(Frame),
-    Cursor(u64),
+    Cursor(peer::CursorPos),
     State(Status),
     HostState(peer::CaptureState),
     Screens(Vec<peer::Screen>),
@@ -1291,8 +1331,9 @@ fn viewer_thread(factory: ViewerFactory, rx: Receiver<ViewerMsg>, tx: Sender<Ev>
             let r = match m {
                 ViewerMsg::Config(c) => v.configure(&c),
                 ViewerMsg::Frame(f) => v.frame(&f),
-                ViewerMsg::Cursor(s) => {
-                    v.set_cursor(s);
+                ViewerMsg::Cursor(c) => {
+                    v.cursor_pos(&c);
+                    v.set_cursor(c.shape_id);
                     Ok(())
                 }
                 ViewerMsg::State(s) => {
