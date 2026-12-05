@@ -314,26 +314,36 @@ const ARCHDESK_RELEASE = {
     if (!track || !slides.length) return;
     let cur = -1;
     let frameReq = 0;
+    let settleTimer = 0;
+    let lastWidth = track.clientWidth;
 
     function go(i) {
       const n = Math.max(0, Math.min(slides.length - 1, i));
       track.scrollTo({ left: n * track.clientWidth });
     }
 
-    /* The track is as tall as the current slide: short slides leave no empty space. */
-    function fit() {
-      if (slides[cur]) track.style.height = slides[cur].offsetHeight + "px";
+    /* Layout changes (height, inert) wait until the scroll has come to rest: changing the
+       track's height mid-swipe makes the browser re-snap, and the slides flicker. */
+    function settle() {
+      settleTimer = 0;
+      if (!slides[cur]) return;
+      track.style.height = slides[cur].offsetHeight + "px";
+      slides.forEach((s, k) => s.toggleAttribute("inert", k !== cur));
     }
 
+    function settleSoon() {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(settle, 160);
+    }
+
+    /* Tabs, counter and arrows follow the scroll right away (no layout change). */
     function mark(i) {
       if (i === cur) return;
       cur = i;
-      fit();
       tabs.forEach((t, k) => {
         if (k === i) t.setAttribute("aria-current", "true");
         else t.removeAttribute("aria-current");
       });
-      slides.forEach((s, k) => s.toggleAttribute("inert", k !== i));
       if (count) count.textContent = i + 1 + " / " + slides.length;
       if (prev) prev.disabled = i === 0;
       if (next) next.disabled = i === slides.length - 1;
@@ -354,15 +364,19 @@ const ARCHDESK_RELEASE = {
 
     track.addEventListener("scroll", () => {
       if (!frameReq) frameReq = requestAnimationFrame(sync);
+      settleSoon();
     });
     window.addEventListener("resize", () => {
-      /* Keep the current slide in place when the width changes. */
+      /* Phones fire resize when the address bar hides on scroll: only a real width change
+         may move the track, otherwise it would yank the slider back mid-swipe. */
+      if (track.clientWidth === lastWidth) return;
+      lastWidth = track.clientWidth;
       track.style.scrollBehavior = "auto";
       track.scrollLeft = cur * track.clientWidth;
       track.style.scrollBehavior = "";
-      fit();
+      settleSoon();
     });
-    window.addEventListener("load", fit);
+    window.addEventListener("load", settle);
     tabs.forEach((t) => t.addEventListener("click", () => go(Number(t.getAttribute("data-slide")))));
     if (prev) prev.addEventListener("click", () => go(cur - 1));
     if (next) next.addEventListener("click", () => go(cur + 1));
@@ -373,6 +387,7 @@ const ARCHDESK_RELEASE = {
       }
     });
     mark(0);
+    settle();
   }
 
   /* ---- Boot ---- */
