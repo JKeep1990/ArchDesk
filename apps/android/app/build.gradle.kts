@@ -29,8 +29,8 @@ android {
         applicationId = "app.archdesk"
         minSdk = 28
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
     }
 
     // Release signing: only when the owner's keystore is configured locally;
@@ -116,6 +116,17 @@ val cargoNdk by tasks.registering(Exec::class) {
     description = "Builds libarchdesk_mobile.so for arm64-v8a and x86_64 (cargo-ndk)."
     workingDir = mobileDir
     environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath)
+    // Keep local paths (user name, checkout folder) out of the .so: Rust embeds
+    // source paths in panic locations. Computed here, nothing local in the repo.
+    val home = System.getProperty("user.home")
+    val remap = listOf(
+        (System.getenv("CARGO_HOME") ?: File(home, ".cargo").path) to "cargo",
+        (System.getenv("RUSTUP_HOME") ?: File(home, ".rustup").path) to "rustup",
+        repoRoot.path to "archdesk",
+    ).filter { !it.first.contains(' ') }
+        .joinToString(" ") { "--remap-path-prefix=${it.first}=${it.second}" }
+    environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS", remap)
+    environment("CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS", remap)
     commandLine(
         cargo, "ndk", "-t", "x86_64", "-t", "arm64-v8a", "-P", "28",
         "-o", rustOut.path, "build", "--release",

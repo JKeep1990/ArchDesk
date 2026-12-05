@@ -26,6 +26,7 @@ if ($RequireDefaultServer -and -not $defaultServer) {
     throw '-RequireDefaultServer: ARCHDESK_DEFAULT_SERVER is empty (an official build needs the built-in server)'
 }
 if (-not $NoBuild) {
+    . (Join-Path $PSScriptRoot 'path-remap.ps1')
     cargo build --release --target $target -p archdesk
     if ($LASTEXITCODE -ne 0) { throw 'release build failed' }
 }
@@ -42,7 +43,10 @@ if ($defaultServer) {
 } else {
     Write-Warning 'built-in server: NONE (ARCHDESK_DEFAULT_SERVER not set): users must enter a server in Settings'
 }
-$version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+# The client has its own version (apps/archdesk/Cargo.toml): read it from the built exe.
+. (Join-Path $PSScriptRoot 'exe-version.ps1')
+$version = Get-ArchDeskVersion $exe
+if (-not $version) { throw 'could not read the version from ArchDesk.exe --version' }
 
 # Signing: only when a code-signing certificate is configured (test cert on dev PCs).
 if ($env:ARCHDESK_SIGN_THUMBPRINT) {

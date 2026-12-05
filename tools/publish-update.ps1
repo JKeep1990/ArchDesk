@@ -75,6 +75,7 @@ function Ver-Greater([string]$a, [string]$b) {
 $exe = Join-Path $root 'target\x86_64-pc-windows-msvc\release\ArchDesk.exe'
 if (-not $SkipBuild) {
   Write-Host '== release build' -ForegroundColor Cyan
+  . (Join-Path $PSScriptRoot 'path-remap.ps1')
   $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   cargo build --release --target x86_64-pc-windows-msvc -p archdesk 2>&1 | Select-Object -Last 1 | Out-Host
   $rc = $LASTEXITCODE; $ErrorActionPreference = $ea
@@ -84,8 +85,8 @@ if (-not (Test-Path -LiteralPath $exe)) { throw 'release exe missing (build firs
 
 # Version of the built exe itself (`ArchDesk.exe --version` -> "ArchDesk X.Y.Z";
 # set in apps/archdesk/Cargo.toml), so the manifest always matches the file.
-$ver = $null
-foreach ($l in @(& $exe --version 2>$null)) { if ("$l" -match '^ArchDesk\s+(\S+)') { $ver = $Matches[1] } }
+. (Join-Path $PSScriptRoot 'exe-version.ps1')
+$ver = Get-ArchDeskVersion $exe
 if (-not $ver -or $ver -notmatch '^[0-9][0-9A-Za-z.+-]*$') { throw 'could not read the version from ArchDesk.exe --version' }
 Write-Host "version $ver"
 

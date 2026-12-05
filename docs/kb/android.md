@@ -1,7 +1,7 @@
 # Android client (stage 1: control MVP + stage 2 input/clipboard/chat)
 Keywords: android, apk, kotlin, compose, uniffi, cargo-ndk, mediacodec, keystore, emulator, mobile, signaling transport, tungstenite, rustls, touchpad, gestures, soft keyboard, TextInput, sticky modifiers, R8, release signing
 Files: crates/signal/src/lib.rs (`Transport`, `WsConn`, `Hooks`, `LoginIdentity`, `Client`, `ensure_registered`, `login_with`, `Signal`, `connect_to`, `serve_incoming`); apps/archdesk/src/signal.rs (`WinHttp`, `WinHooks`, `Stored`); crates/mobile/src/{lib.rs (`Core`, `RemoteSession`, `SessionListener`, `ScreenInfo`, `AndroidViewer`, `click_events`, `quality_preset`, `fetch_clip_text`, `MobileIdentity`), transport.rs, logcat.rs}; crates/mobile/{Cargo.toml,uniffi.toml,uniffi-bindgen.rs}; apps/android/app/{build.gradle.kts,proguard-rules.pro}; apps/android/app/src/main/java/app/archdesk/{MainActivity,SessionModel,RemoteInputView (`TextDiff`),Keys,Book (`SecretBox`, `Book`),VideoDecoder,IdentityVault}.kt, ui/{Theme,Components,Gestures (`ViewTransform`, `remoteGestures`, `remoteMouse`),HomeScreen,ViewerScreen}.kt; apps/android/app/src/main/res/{values,values-ru}/strings.xml, res/drawable/ic_*.xml; apps/android/app/src/test/java/app/archdesk/InputLogicTest.kt; docs/ANDROID-PLAN.md
-Last verified: 2026-11-30
+Last verified: 2026-12-05
 
 ## Layout
 - `crates/signal` (`archdesk-signal`, workspace member): signaling client logic shared by the PC and the phone (register + PoW, login, heartbeat, relay-node reports, ConnectRequest/Answer, serve_incoming). Seams: `Transport`, `WsConn`, `Hooks`, `LoginIdentity`. Windows: WinHTTP transport in `apps/archdesk/src/signal.rs` (unchanged API).
@@ -49,3 +49,8 @@ Last verified: 2026-11-30
 ## Open (next round)
 - Pinch and long-press drag not driven on a device yet (adb cannot do two-finger gestures); double/right click and drag were not clicked on the owner's live desktop (unit tests + direct-tap mapping only).
 - Tile codec decode, audio, file transfer (SAF), in-app updates, calls (stage 3), tablet layout polish, hardware-keyboard text in the chat field (keys go to the PC while viewing).
+
+## Release (0.2.1, 2026-12-05)
+- versionCode 3 / versionName 0.2.1. Signed with the owner's release keystore (kept outside the repo, never in local.properties): the build gets `ARCHDESK_SIGNING_STOREFILE / _STOREPASSWORD / _KEYALIAS / _KEYPASSWORD` and `ARCHDESK_SERVER` from the environment of the build process only. Losing the keystore means existing installs cannot be updated (a new key needs uninstall + reinstall): keep a backup.
+- What the APK holds: no secrets by design (no API keys, no private keys; update/relay/proxy secrets live only on the owner PC / server). The server domain is in it on purpose (a client must know where to connect). R8 minify + resource shrinking, arm64 only, `allowBackup=false`, release not debuggable, Rust paths remapped. Audit before publishing: unzip and scan dex + .so for local paths, key blocks, tokens, infra IPs, e-mails.
+- Published as `ArchDesk.apk` in the GitHub release (stable link `releases/latest/download/ArchDesk.apk`), linked from the site.
