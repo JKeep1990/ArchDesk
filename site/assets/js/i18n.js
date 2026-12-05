@@ -25,10 +25,11 @@ window.ARCHDESK_I18N = {
     "hero.title": "Безопасный удалённый доступ к компьютеру — в одном файле",
     "hero.lead": "Запустите ArchDesk.exe, сообщите ID и пароль — и вы на связи: помочь родным, зайти на домашний компьютер или присмотреть за своими машинами. Без установки и без учётной записи. Каждый сеанс зашифрован от устройства до устройства.",
     "hero.cta": "Скачать для Windows",
+    "hero.android": "Скачать для Android",
     "hero.video": "Смотреть видео",
     "hero.img": "Главное окно ArchDesk: ваш ID, временный пароль, форма подключения и адресная книга",
     "meta.size": "ZIP, ~3 МБ",
-    "meta.exe": "Только ArchDesk.exe — для обновления",
+    "meta.exe": "Или один ArchDesk.exe — без архива",
     "meta.releases": "Все выпуски на GitHub",
 
 
@@ -122,8 +123,8 @@ window.ARCHDESK_I18N = {
     "faq.safe.link": "Подробнее о безопасности",
     "faq.server.q": "Можно ли использовать свой сервер?",
     "faq.server.a": "Да. archdesk-server — сигнальный сервер и ретранслятор в одном — работает на Linux. Регистрацию на нём можно закрыть, чтобы им пользовались только свои.",
-    "faq.platforms.q": "А macOS или Linux?",
-    "faq.platforms.a": "Клиент ArchDesk работает только в Windows. Сервер — на Linux.",
+    "faq.platforms.q": "А телефон, macOS или Linux?",
+    "faq.platforms.a": "Управлять компьютером можно с Windows и с телефона на Android 9 и новее (APK на этой странице). Управляемый компьютер — Windows. Клиента для macOS и Linux пока нет; сервер работает на Linux.",
 
     "final.title": "Попробуйте ArchDesk",
     "final.text": "Архив около 3 МБ, без установки и без учётной записи.",
@@ -156,10 +157,11 @@ window.ARCHDESK_I18N = {
     "hero.title": "Secure remote access to your PC, in a single file",
     "hero.lead": "Run ArchDesk.exe, share your ID and password, and you're connected — to help family, reach your home PC or look after your own machines. No installer, no account. Every session is end-to-end encrypted.",
     "hero.cta": "Download for Windows",
+    "hero.android": "Download for Android",
     "hero.video": "Watch the video",
     "hero.img": "ArchDesk main window: your ID, temporary password, the connect form and the address book",
     "meta.size": "ZIP, ~3 MB",
-    "meta.exe": "ArchDesk.exe only — for updating",
+    "meta.exe": "Or just ArchDesk.exe — no unpacking",
     "meta.releases": "All releases on GitHub",
 
 
@@ -253,8 +255,8 @@ window.ARCHDESK_I18N = {
     "faq.safe.link": "More about security",
     "faq.server.q": "Can I use my own server?",
     "faq.server.a": "Yes. archdesk-server — signaling and relay in one — runs on Linux. You can close registration on it so that only your own people use it.",
-    "faq.platforms.q": "What about macOS or Linux?",
-    "faq.platforms.a": "The ArchDesk client is Windows only. The server runs on Linux.",
+    "faq.platforms.q": "What about phones, macOS or Linux?",
+    "faq.platforms.a": "You can control a PC from Windows and from an Android 9+ phone (APK on this page). The controlled computer runs Windows. There is no macOS or Linux client yet; the server runs on Linux.",
 
     "final.title": "Try ArchDesk",
     "final.text": "A zip of about 3 MB, with no installer and no account.",

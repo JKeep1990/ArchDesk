@@ -35,6 +35,7 @@ const ARCHDESK_RELEASE = {
   version: "0.1.0",
   downloadUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip",
   exeUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.exe",
+  apkUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.apk",
   releasesUrl: "https://github.com/JKeep1990/ArchDesk/releases",
   repoUrl: "https://github.com/JKeep1990/ArchDesk",
 };

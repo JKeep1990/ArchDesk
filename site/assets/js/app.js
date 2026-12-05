@@ -3,9 +3,10 @@
 /* ---- Release config: the ONE place to change the download link and version. ----
    Keep the matching hrefs in index.html in sync (they are the no-JS fallback). */
 const ARCHDESK_RELEASE = {
-  version: "0.2.0",
+  version: "0.2.1",
   downloadUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip",
   exeUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.exe",
+  apkUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.apk",
   releasesUrl: "https://github.com/JKeep1990/ArchDesk/releases",
   repoUrl: "https://github.com/JKeep1990/ArchDesk",
 };
@@ -56,6 +57,7 @@ const ARCHDESK_RELEASE = {
   function applyRelease() {
     $$("a[data-download]").forEach((a) => a.setAttribute("href", ARCHDESK_RELEASE.downloadUrl));
     $$("a[data-download-exe]").forEach((a) => a.setAttribute("href", ARCHDESK_RELEASE.exeUrl));
+    $$("a[data-download-apk]").forEach((a) => a.setAttribute("href", ARCHDESK_RELEASE.apkUrl));
     $$("a[data-releases]").forEach((a) => a.setAttribute("href", ARCHDESK_RELEASE.releasesUrl));
     $$("a[data-repo]").forEach((a) => a.setAttribute("href", ARCHDESK_RELEASE.repoUrl));
     $$("[data-version]").forEach((el) => (el.textContent = "v" + ARCHDESK_RELEASE.version));
