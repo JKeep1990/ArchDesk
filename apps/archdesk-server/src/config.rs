@@ -374,6 +374,12 @@ pub struct Limits {
     /// `GET /api/v1/register` (difficulty query) per IP (IPv6: per /64);
     /// also the bucket size.
     pub register_params_per_ip_per_min: u32,
+    /// The same two requests per subnet (IPv4 /24, IPv6 /48; also the
+    /// bucket size): many sources of one subnet share this budget. Checked
+    /// before the per-IP bucket; a request the per-IP bucket refuses does
+    /// not use it. 0 = no subnet limit.
+    pub register_attempts_per_net_per_min: u32,
+    pub register_params_per_net_per_min: u32,
     /// WebSocket connects (logins) per IP.
     pub ws_connects_per_ip_per_min: u32,
     pub ws_connects_burst: u32,
@@ -408,6 +414,8 @@ impl Default for Limits {
             register_burst: 5,
             register_attempts_per_ip_per_min: 30,
             register_params_per_ip_per_min: 30,
+            register_attempts_per_net_per_min: 120,
+            register_params_per_net_per_min: 120,
             ws_connects_per_ip_per_min: 30,
             ws_connects_burst: 20,
             ws_per_ip: 64,
@@ -1025,6 +1033,21 @@ node_realert_secs = 0
         assert!(ServerConfig::from_toml("[limits]\nbogus = 1").is_err());
         let c = ServerConfig::from_toml("admin_listen = \"0.0.0.0:8951\"").unwrap();
         assert!(c.validate().is_err());
+    }
+
+    /// Subnet limits of the registration endpoints: an existing config
+    /// without the keys gets the defaults; 0 turns them off and is valid.
+    #[test]
+    fn subnet_register_limits_default_and_off() {
+        let c = ServerConfig::from_toml("[limits]\nregister_params_per_ip_per_min = 30\n").unwrap();
+        assert_eq!(c.limits.register_params_per_net_per_min, 120);
+        assert_eq!(c.limits.register_attempts_per_net_per_min, 120);
+        let c = ServerConfig::from_toml(
+            "[limits]\nregister_params_per_net_per_min = 0\nregister_attempts_per_net_per_min = 0\n",
+        )
+        .unwrap();
+        assert_eq!(c.limits.register_params_per_net_per_min, 0);
+        assert!(c.validate().is_ok());
     }
 
     /// Audit finding #2: trusting proxy headers needs a readable secret file

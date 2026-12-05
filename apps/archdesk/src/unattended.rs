@@ -190,10 +190,7 @@ impl Lockout {
         if s.0 >= 5 {
             s.1 = now_ms + (10_000u64 << (s.0 - 5).min(6));
         }
-        if day >= max_per_day.max(1) && self.suspended.insert(peer) {
-            return true;
-        }
-        false
+        day >= max_per_day.max(1) && self.suspended.insert(peer)
     }
 
     #[cfg(test)]

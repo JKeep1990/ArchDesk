@@ -2,9 +2,10 @@
 
 A small, fast, self-hosted remote desktop for Windows: one portable
 `ArchDesk.exe` (about 5 MB, no installer, no runtime) and your own Linux
-server (`archdesk-server`, a static binary). There is no central service:
-the client connects only to the server you configure, and until you configure
-one it makes no network connection at all.
+server (`archdesk-server`, a static binary). Official release builds work out
+of the box with the official server; enter your own server's address in
+Settings to use it instead. A client built from source has no built-in server
+and makes no network connection at all until you configure one.
 
 **Status: test builds.** ArchDesk is usable and tested daily on a small
 number of PCs, but there is no stable release yet. Expect rough edges; file
@@ -53,8 +54,9 @@ controlling the PC. Windows may move tray icons into the overflow area
 
 ## Privacy
 
-- The client talks only to the ArchDesk server you configure (`[server] url`;
-  empty by default), to the relay nodes that server assigns, and directly to
+- The client talks only to the ArchDesk server in use (`[server] url`, empty
+  by default; empty = the official server in official release builds, none in
+  source builds), to the relay nodes that server assigns, and directly to
   the peer you connect to. It sends what is needed to connect peers: device
   ID, public keys, network candidates (IP addresses and ports), connection
   requests, call signalling and, at registration, a salted hash of the Windows
@@ -75,8 +77,9 @@ controlling the PC. Windows may move tray icons into the overflow area
 
 ## Quick start
 
-1. Run your server (see [Self-hosting](docs/self-hosting.md)).
-2. Download or build `ArchDesk.exe`, run it, set the server in Settings >
+1. Official release: download `ArchDesk.exe` and run it (it uses the official
+   server). Own server: run it (see [Self-hosting](docs/self-hosting.md)).
+2. Own server or a source build: set the server in Settings >
    Quality > Network: `wss://<your domain>/archdesk/ws` (or put an
    `ArchDesk.toml` with `[server] url = "..."` next to the exe).
 3. Give your ID and the one-time password to the person you allow to connect,
@@ -152,7 +155,8 @@ Server (static musl binary): [docs/self-hosting.md](docs/self-hosting.md),
 ## Configuration
 
 `ArchDesk.toml` next to the exe (portable) or in `%APPDATA%\ArchDesk`. The
-public default server URL is empty. Every key with its default:
+public default server URL is empty (official release builds then use their
+built-in official server; source builds stay offline). Every key with its default:
 [docs/kb/config-cli.md](docs/kb/config-cli.md). CLI: `ArchDesk.exe --help`.
 
 ## Troubleshooting
@@ -182,9 +186,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.
 
 ArchDesk — лёгкий удалённый рабочий стол для Windows с собственным сервером:
 один portable `ArchDesk.exe` и сервер `archdesk-server` для Linux. Статус:
-тестовые сборки. Встроенного сервера нет: пока адрес сервера не задан
-(`[server] url` в `ArchDesk.toml` или Настройки > Качество > Сеть), клиент
-никуда не подключается. Сеанс зашифрован сквозным шифрованием; сервер видит
+тестовые сборки. Официальные релизные сборки сразу работают с официальным
+сервером; адрес своего сервера можно ввести в Настройки > Качество > Сеть
+(или `[server] url` в `ArchDesk.toml`). В сборке из исходников встроенного
+сервера нет: пока адрес не задан, клиент никуда не подключается. Сеанс зашифрован сквозным шифрованием; сервер видит
 только ID, ключи и сетевые адреса, нужные для соединения. Телеметрии нет.
 
 Используйте ArchDesk только для своих компьютеров или с явного согласия

@@ -1366,12 +1366,14 @@ impl SettingsWin {
                         row(t(S::RelayNode), self.sel(RELAY_NODE))
                             .desc(t(S::RelayNodeDesc))
                             .tip(S::TipRelayNode),
-                        row(
-                            t(S::ServerShort),
-                            field(F_SERVER, &m.server, "wss://…/archdesk/ws", false),
-                        )
-                        .desc(t(S::ServerDesc))
-                        .tip(S::TipServer),
+                        {
+                            let (ph, desc, tip) = server_field_texts(
+                                archdesk_config::config::built_in_server().is_some(),
+                            );
+                            row(t(S::ServerShort), field(F_SERVER, &m.server, ph, false))
+                                .desc(desc.to_owned())
+                                .tip(tip)
+                        },
                     ],
                 ),
             ],
@@ -2479,10 +2481,28 @@ pub(super) fn test_save_with_server(url: &str) {
     assert_eq!(ok, Some(true));
 }
 
+/// Server field (placeholder, description, tip). With a built-in server an
+/// empty field means "official server" (its address is never shown); a
+/// typed URL overrides it, clearing the field returns to it.
+fn server_field_texts(built_in: bool) -> (&'static str, &'static str, S) {
+    if built_in {
+        (
+            tr(S::ServerOfficial),
+            tr(S::ServerOwnDesc),
+            S::TipServerOfficial,
+        )
+    } else {
+        ("wss://…/archdesk/ws", tr(S::ServerDesc), S::TipServer)
+    }
+}
+
 /// Demo window for snapshots/tests (no devices, no file access).
 pub fn demo(tab: usize) -> SettingsWin {
     let mut cfg = ClientConfig::default();
-    cfg.server.url = "wss://desk.example.org/archdesk/ws".into();
+    // An official build shows its empty field (the "official server" hint).
+    if archdesk_config::config::built_in_server().is_none() {
+        cfg.server.url = "wss://desk.example.org/archdesk/ws".into();
+    }
     let mut m = SettingsModel::new(
         &cfg,
         DeviceId::from_payload(776_764_714 / 10).ok(),
@@ -2669,5 +2689,47 @@ mod service_row_tests {
         w.m.set_service(Svc::Starting, false, Some(true), IMAGE);
         assert!(!rows(&w).0);
         assert!(w.m.ua_status.starts_with(tr(S::SvcRowStarting)));
+    }
+}
+
+#[cfg(test)]
+mod server_field_tests {
+    use super::*;
+
+    /// With a built-in server the empty field reads "official server" (no
+    /// address shown); without one the field is as before.
+    #[test]
+    fn server_field_hint_follows_the_build() {
+        let (ph, desc, tip) = server_field_texts(true);
+        assert_eq!(ph, tr(S::ServerOfficial));
+        assert_eq!(desc, tr(S::ServerOwnDesc));
+        assert_eq!(tip, S::TipServerOfficial);
+        let (ph, desc, tip) = server_field_texts(false);
+        assert_eq!(ph, "wss://…/archdesk/ws");
+        assert_eq!(desc, tr(S::ServerDesc));
+        assert_eq!(tip, S::TipServer);
+    }
+
+    /// Saving Settings with an empty server field keeps `[server] url` empty
+    /// (the built-in server is never written); a typed URL is saved trimmed,
+    /// and clearing it again returns to empty.
+    #[test]
+    fn empty_server_field_saves_empty() {
+        let cfg = ClientConfig::default();
+        let mut m = SettingsModel::new(&cfg, None, Path::new("C:\\x"), false);
+        assert_eq!(m.server, "");
+        assert_eq!(m.collect().unwrap().server.url, "");
+        m.server = " wss://own.example/archdesk/ws ".into();
+        assert_eq!(
+            m.collect().unwrap().server.url,
+            "wss://own.example/archdesk/ws"
+        );
+        m.server = "   ".into();
+        let c = m.collect().unwrap();
+        assert_eq!(c.server.url, "");
+        assert_eq!(
+            c.server.effective_url(),
+            archdesk_config::config::built_in_server().unwrap_or("")
+        );
     }
 }

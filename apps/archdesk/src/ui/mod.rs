@@ -261,7 +261,7 @@ fn settings_saved(cfg: ClientConfig) {
             && let Some(rt) = w.rt.as_mut()
         {
             rt.worker
-                .send(worker::Cmd::Server(cfg.server.url.trim().to_owned()));
+                .send(worker::Cmd::Server(cfg.server.effective_url()));
             rt.worker.send(worker::Cmd::Opts(
                 crate::session_win::SessionOpts::from_config(&cfg),
             ));
@@ -385,7 +385,7 @@ fn create_main(paths: Paths, cfg: ClientConfig) -> HWND {
         rt: None,
         quitting: false,
     };
-    win.m.net = if cfg.server.url.trim().is_empty() {
+    win.m.net = if cfg.server.effective_url().is_empty() {
         worker::NetState::NoServer
     } else {
         worker::NetState::Connecting
@@ -416,7 +416,7 @@ fn create_main(paths: Paths, cfg: ClientConfig) -> HWND {
     let target = hwnd as isize;
     let host_pw = Arc::new(Mutex::new(first_pw));
     let worker = worker::spawn(
-        cfg.server.url.trim().to_owned(),
+        cfg.server.effective_url(),
         paths.identity.clone(),
         paths.config.clone(),
         crate::session_win::SessionOpts::from_config(&cfg),

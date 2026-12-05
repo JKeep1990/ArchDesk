@@ -984,6 +984,8 @@ pub fn install_from_stage(stage: &crate::svc_stage::VerifiedStage) -> Result<Str
     install_exe()?;
     // A config next to the installed exe wins over %APPDATA% for windows
     // started from Program Files (notifier Join): never leave it serverless.
+    // Only a configured URL is copied: an empty one stays empty, and the
+    // installed copy (same exe) resolves the built-in server itself.
     fill_installed_server_url(&cfg.server.url);
     register_service()?;
     audit().write(&AuditEntry::new(

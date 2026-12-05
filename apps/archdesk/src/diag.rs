@@ -95,7 +95,13 @@ pub fn report(cfg: &ClientConfig, log_file: &Path) -> String {
     ));
     s.push_str(&format!(
         "[config] server={} p2p={} relay_node={} quality={} fps_max={} codec={} encoder={} ui={} theme={}\n",
-        if cfg.server.url.is_empty() { "(none)" } else { "set" },
+        if cfg.server.uses_built_in() {
+            "built-in"
+        } else if cfg.server.effective_url().is_empty() {
+            "(none)"
+        } else {
+            "set"
+        },
         cfg.network.p2p,
         cfg.network.relay_node,
         cfg.media.quality_mode,

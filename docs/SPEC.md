@@ -46,11 +46,14 @@ allowlist), relay-node shared secrets and the Telegram bot token (server files).
   operator adds devices with `--admin-add-device`. Tests: `registration_can_be_closed`,
   `add_device_registers_once_and_audits`.
 - **R5** `GET /api/v1/register` (difficulty query) is rate limited per source (IPv6 per
-  /64; `limits.register_params_per_ip_per_min`, 429 + `Retry-After`) and creates no
+  /64; `limits.register_params_per_ip_per_min`, 429 + `Retry-After`) and per subnet
+  (IPv4 /24, IPv6 /48; `limits.register_params_per_net_per_min`, 120; `POST` likewise
+  `register_attempts_per_net_per_min`, 120; 0 = off) and creates no
   anti-abuse entries. The anti-abuse table evicts empty entries, old ban history, then
   low-score / device-tracking noise; it never evicts current registration counters or
   active bans. New registrations from unknown keys get 429 only when the table is full of
   those (fail closed). Tests: `register_params_get_is_rate_limited_per_source`,
+  `register_requests_are_rate_limited_per_subnet`, `nested_bounds_sources_per_aggregate`,
   `get_does_not_grow_abuse_table`, `get_flood_cannot_evict_capped_subnet`,
   `full_abuse_table_fails_closed_and_keeps_live_state`,
   `auth_failure_flood_does_not_block_registration`, `high_score_key_survives_noise_eviction`,
@@ -223,6 +226,10 @@ allowlist), relay-node shared secrets and the Telegram bot token (server files).
   Test: `manifests_are_verified_before_anything_is_offered`.
 - **R50** Public defaults contact nothing (empty server URL). Test:
   `public_defaults_contact_nothing`, `installer_fills_only_an_empty_server_url`.
+  Official release builds (`ARCHDESK_DEFAULT_SERVER` at build time) use their built-in
+  server when the URL is empty; it is never written to the config. Tests:
+  `server_url_resolution_rule`, `built_in_server_is_never_written_to_the_config`,
+  `empty_server_field_saves_empty`.
 
 ### Protocol evolution
 - **R51** Protocol changes are additive; unknown messages and fields are ignored; peers

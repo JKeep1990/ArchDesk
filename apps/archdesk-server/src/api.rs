@@ -122,7 +122,8 @@ pub async fn register_params(
 ) -> Response {
     let ip = ip_key(hub.client_ip(&headers, peer.ip()));
     let now = Instant::now();
-    if let Err(wait) = hub.lim_register_params.check(&ip, now) {
+    // Per subnet, then per source; nothing is written to the abuse tables.
+    if let Err(wait) = hub.check_register_params(ip, now) {
         tracing::debug!(%ip, "register params: rate limited");
         return rate_limited(&hub, wait);
     }
@@ -154,7 +155,7 @@ pub async fn register(
 ) -> Response {
     let ip = ip_key(hub.client_ip(&headers, peer.ip()));
     let now = Instant::now();
-    if let Err(wait) = hub.lim_register_any.check(&ip, now) {
+    if let Err(wait) = hub.check_register_any(ip, now) {
         return rate_limited(&hub, wait);
     }
     let bad = |hub: &Hub, status, code, msg| {

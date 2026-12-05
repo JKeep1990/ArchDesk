@@ -60,6 +60,10 @@ register_burst = 5
 register_attempts_per_ip_per_min = 30
 # GET /api/v1/register (PoW difficulty query) per IP (IPv6 /64); 429 + Retry-After over it.
 register_params_per_ip_per_min = 30
+# Both registration requests also per subnet (IPv4 /24, IPv6 /48); 0 = off.
+# Defaults shown; uncomment to change (an older server binary rejects these keys).
+# register_params_per_net_per_min = 120
+# register_attempts_per_net_per_min = 120
 ws_connects_per_ip_per_min = 30
 ws_connects_burst = 20
 # CGNAT puts many users behind one IP: keep generous.

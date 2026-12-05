@@ -1,7 +1,7 @@
 # Build, test, deploy
 Keywords: cargo, build, release, musl, rust-lld, zigbuild, clippy, fmt, tests, signing, signtool, deploy, install_server.sh, install_relay_node.sh, deploy-all, upload dir, sha256, rollback, .prev, proxy secret, systemd, nginx, test PCs, size gate
 Files: build.ps1; .cargo/config.toml; rust-toolchain.toml; .github/workflows/ci.yml; deny.toml; tools/{sign.ps1,new-codesign-cert.ps1,publish-update.ps1}; apps/archdesk/update_key.pub; docs/signing.md; deploy/{install_server.sh,install_relay_node.sh,archdesk-server.toml.example}; tools/deploy-all.ps1; docs/M5-manual-test.md
-Last verified: 2026-11-29
+Last verified: 2026-12-03 (package.ps1 built-in server check)
 
 ## Toolchain
 - Rust stable (MSRV 1.99 in Cargo.toml), MSVC from VS 2022; `+crt-static` for both targets (no VC++ redist). PowerShell: `$env:Path += ";$env:USERPROFILE\.cargo\bin"` first.
@@ -42,7 +42,8 @@ Last verified: 2026-11-29
 - Ports: 8950 (loopback, behind nginx), 8951 (metrics, loopback), 8953/udp + 8954/udp (open in the cloud firewall).
 
 ## Release packaging
-- `tools\package.ps1 [-NoBuild]`: release build, signing when `ARCHDESK_SIGN_THUMBPRINT` is set, `dist\ArchDesk-<ver>-portable.zip` = exe + default ArchDesk.toml (written by the exe, no secrets / ID / log) + README.md + LICENSE.txt + NOTICE + THIRD-PARTY-NOTICES.txt + checksums.txt (SHA-256).
+- Official release = build with `ARCHDESK_DEFAULT_SERVER=wss://<official host>/archdesk/ws` in the environment (build shell / CI secret; never in a tracked file; cargo rebuilds `archdesk-config` when it changes), then `tools\package.ps1 -RequireDefaultServer`. Without the variable the exe has no built-in server (source-build behaviour).
+- `tools\package.ps1 [-NoBuild] [-RequireDefaultServer]`: prints `built-in server: YES` (the variable's value found in the exe; a stale exe without it fails) or a `NONE` warning, never the address; `-RequireDefaultServer` fails when the variable is empty; fails if the packaged ArchDesk.toml has a non-empty `url`. Then release build, signing when `ARCHDESK_SIGN_THUMBPRINT` is set, `dist\ArchDesk-<ver>-portable.zip` = exe + default ArchDesk.toml (written by the exe, no secrets / ID / log) + README.md + LICENSE.txt + NOTICE + THIRD-PARTY-NOTICES.txt + checksums.txt (SHA-256).
 - `tools\gen-third-party.ps1 [-Check]`: regenerates `THIRD-PARTY-NOTICES.txt` from `cargo metadata --locked` (normal deps of `archdesk` for windows-msvc and `archdesk-server` for linux-musl; licence field + the crates' LICENSE/COPYING/NOTICE files, standard Apache texts referenced to LICENSE-APACHE, identical texts deduplicated, ordinal sort, LF, no local paths). build.ps1 runs `-Check` as a warning only (Dependabot lock updates must not fail CI). Public-repo files: README (no covert mode, privacy), CODE_SIGNING_POLICY.md (SignPath roles/privacy), SECURITY.md, CONTRIBUTING.md (DCO), CODE_OF_CONDUCT.md, .github/{dependabot.yml,CODEOWNERS}. Exe metadata (version resource, CompanyName/ProductName/FileDescription, icon, manifest asInvoker + PerMonitorV2) comes from `apps/archdesk/build.rs`.
 
 ## Server production extras (lead)
