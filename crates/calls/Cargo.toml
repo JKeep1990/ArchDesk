@@ -15,7 +15,7 @@ tracing.workspace = true
 sha2.workspace = true
 x25519-dalek.workspace = true
 hmac = "0.12"
-hkdf = "0.12"
+hkdf = "0.13"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
