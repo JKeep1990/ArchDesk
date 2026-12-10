@@ -69,10 +69,17 @@ pub struct Flight {
     blocked_since: Option<Instant>,
     /// Frames given up on (never acknowledged within the TTL).
     pub expired: u64,
+    /// Last feedback whose received-bytes counter advanced.
+    progress_at: Option<Instant>,
 }
 
 const MAX_TRACKED: usize = 4096;
 const RATE_WINDOW: Duration = Duration::from_secs(2);
+/// The controller's feedback interval (`CH_FEEDBACK`).
+const FEEDBACK_EVERY: Duration = Duration::from_millis(250);
+/// Video still reaching the peer this recently: the frames in flight are
+/// queued in front of it, not lost (no expiry).
+const ARRIVING: Duration = Duration::from_secs(1);
 
 /// `a` is later than `b` in wrapping frame-id order.
 fn newer(a: u32, b: u32) -> bool {
@@ -160,6 +167,9 @@ impl Flight {
             Some((last, total)) => total + u64::from(recv_bytes.wrapping_sub(last)),
             None => u64::from(recv_bytes),
         };
+        if total > self.recv.map_or(0, |r| r.1) {
+            self.progress_at = Some(now);
+        }
         self.recv = Some((recv_bytes, total));
         push_window(&mut self.delivered, now, total);
     }
@@ -190,10 +200,16 @@ impl Flight {
     /// `queued`: the forward path is known to hold a queue (our pings are
     /// not answered in time): unacknowledged frames are then still on their
     /// way, not lost, and are never expired (expiring them would let the
-    /// next burst into the same queue). Otherwise frames older than the TTL
-    /// were lost (e.g. all frames of a Wi-Fi outage) and are dropped.
+    /// next burst into the same queue). The same holds while the peer still
+    /// reports newly received video (within [`ARRIVING`]): an old
+    /// unacknowledged frame then waits behind those bytes. Otherwise frames
+    /// older than the TTL were lost (e.g. all frames of a Wi-Fi outage) and
+    /// are dropped.
     pub fn check(&mut self, now: Instant, lim: FlightLimit, queued: bool) -> bool {
-        if !queued {
+        let arriving = self
+            .progress_at
+            .is_some_and(|t| now.saturating_duration_since(t) <= ARRIVING);
+        if !queued && !arriving {
             self.expire(now, lim.ttl);
         }
         let over = self.enabled && (self.oldest_age(now) > lim.age || self.bytes > lim.bytes);
@@ -214,7 +230,14 @@ impl Flight {
     /// feedback arrival), sent over the 2 s that ended `lag` earlier (what
     /// those reports can already have seen: one RTT + a feedback interval).
     /// Delivered is `None` until the peer reported over at least 1 s.
+    ///
+    /// A sudden collapse on a slow path shows here with the first feedback
+    /// that sees it (see [`Flight::fast_collapse`]): then both rates are
+    /// those of the last feedback interval.
     pub fn rates(&self, now: Instant, lag: Duration) -> (u32, Option<u32>) {
+        if let Some((sent, got)) = self.fast_collapse(lag) {
+            return (sent, Some(got));
+        }
         let at = now.checked_sub(lag).unwrap_or(now);
         let delivered = if self.enabled {
             span_kbps(&self.delivered, now)
@@ -222,6 +245,37 @@ impl Flight {
             None
         };
         (span_kbps(&self.sent, at).unwrap_or(0), delivered)
+    }
+
+    /// (sent, delivered) kbit/s over the last feedback interval when the
+    /// peer received less than half of what was sent one baseline RTT
+    /// earlier (`lag` - the feedback interval: the bytes that interval can
+    /// have seen); `None` otherwise, on fast paths (baseline < 100 ms: LAN
+    /// keeps the 2 s windows) and without recent feedback.
+    ///
+    /// Why (stall through a VPN, 3000 -> 250 kbit/s at 500 ms RTT): only
+    /// the age cap noticed the collapse, ~1.2 s after it began; by then
+    /// ~460 KB sat in the tunnel = ~15 s of RTT to drain. The first feedback
+    /// that sees the collapse (~0.75 s) now switches the byte cap to the
+    /// delivered rate ([`flight_limit`]: 64 KB at 250 kbit/s), which blocks
+    /// new frames at once.
+    fn fast_collapse(&self, lag: Duration) -> Option<(u32, u32)> {
+        let rtt = lag.checked_sub(FEEDBACK_EVERY)?;
+        if !self.enabled || rtt < Duration::from_millis(100) {
+            return None;
+        }
+        let &(t1, v1) = self.delivered.back()?;
+        let (t0, v0) = value_at(&self.delivered, t1.checked_sub(FEEDBACK_EVERY)?)?;
+        let span = t1.saturating_duration_since(t0);
+        // Sparse feedback (an outage) is no short window.
+        if span > 3 * FEEDBACK_EVERY {
+            return None;
+        }
+        let (_, s1) = value_at(&self.sent, t1.checked_sub(rtt)?)?;
+        let (_, s0) = value_at(&self.sent, t0.checked_sub(rtt)?)?;
+        let kbps = |b: u64| (b as f64 * 8.0 / 1000.0 / span.as_secs_f64()) as u32;
+        let (sent, got) = (kbps(s1.saturating_sub(s0)), kbps(v1.saturating_sub(v0)));
+        (sent > 100 && got.saturating_mul(2) < sent).then_some((sent, got))
     }
 }
 
@@ -739,6 +793,47 @@ mod tests {
         // Recovery: slow at first, back to the manual bitrate later.
         assert!(target_at(&o, 66_000) < 1000, "{:?}", o.targets);
         assert_eq!(target_at(&o, 179_000), 4000, "{:?}", o.targets);
+    }
+
+    /// A fast tunnel that suddenly drops to 250 kbit/s under a manual
+    /// 3000 kbit/s (the `stalled_tunnel_backs_off_and_recovers` scenario):
+    /// the first feedback that sees the collapse blocks new frames, so the
+    /// tunnel queues well under 10 s (before: ~1.2 s of full rate = ~15 s).
+    #[test]
+    fn sudden_collapse_is_caught_by_the_first_feedback() {
+        let o = simulate(
+            false,
+            3000,
+            3000,
+            30,
+            250,
+            &[(8_000, 50_000), (40_000, 250)],
+        );
+        assert!(o.max_queue[1] < 10_000, "queue {:?} ms", o.max_queue);
+        assert!(target_at(&o, 20_000) <= 600, "{:?}", o.targets);
+    }
+
+    /// Frames waiting behind video that still reaches the peer are queued,
+    /// not lost: they are not expired (expiring them let the next burst into
+    /// the same queue); once nothing arrives any more they are.
+    #[test]
+    fn frames_behind_arriving_video_do_not_expire() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let mut f = Flight::default();
+        f.on_sent(1, 1000, t);
+        f.on_sent(2, 1000, t);
+        let lim = flight_limit(500, 1000, (0, None));
+        // Fragments of frame 1 keep arriving (a slow queue) ...
+        for ms in (250..=3000).step_by(250) {
+            f.on_ack(1, 100 + ms as u32 / 10, at(ms));
+        }
+        assert_eq!(f.in_flight(), 1000);
+        assert!(f.check(at(3000), lim, false), "frame 2 still on its way");
+        assert_eq!((f.in_flight(), f.expired), (1000, 0));
+        // ... then nothing does: frame 2 was lost.
+        assert!(!f.check(at(4100), lim, false));
+        assert_eq!((f.in_flight(), f.expired), (0, 1));
     }
 
     /// Adaptive mode, same stall: the feedback controller and the backoff
