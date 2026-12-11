@@ -6,7 +6,7 @@
 //! active allocations. Tokens are issued by the signaling hub per connect
 //! request and expire after `idle_timeout_secs` without traffic.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -114,10 +114,19 @@ impl Alloc {
 
 struct State {
     allocs: HashMap<Token, Alloc>,
+    /// Tokens of the allocations with a bound side ([`Alloc::active`]), kept
+    /// up to date so a bind never walks all allocations to count them.
+    active: HashSet<Token>,
     by_addr: HashMap<SocketAddr, (Token, u8)>,
     global: Bucket,
     /// Per-owner share buckets (owner id -> (bucket, kbit/s)).
     owner_buckets: HashMap<u64, (Bucket, u32)>,
+}
+
+impl State {
+    fn active_allocs(&self) -> impl Iterator<Item = &Alloc> {
+        self.active.iter().filter_map(|t| self.allocs.get(t))
+    }
 }
 
 pub struct Relay {
@@ -186,6 +195,7 @@ impl Relay {
         Relay {
             st: Mutex::new(State {
                 allocs: HashMap::new(),
+                active: HashSet::new(),
                 by_addr: HashMap::new(),
                 global: Bucket::new(mbps(cfg.total_mbps), now),
                 owner_buckets: HashMap::new(),
@@ -427,7 +437,7 @@ impl Relay {
     }
 
     pub fn active(&self) -> usize {
-        self.st().allocs.values().filter(|a| a.active()).count()
+        self.st().active.len()
     }
 
     fn admit(&self, st: &State, token: &Token) -> BindStatus {
@@ -437,7 +447,7 @@ impl Relay {
         if a.active() {
             return BindStatus::Ok;
         }
-        if st.allocs.values().filter(|a| a.active()).count() >= self.cfg.max_sessions {
+        if st.active.len() >= self.cfg.max_sessions {
             self.refused_full.fetch_add(1, Ordering::Relaxed);
             return BindStatus::Full;
         }
@@ -446,9 +456,8 @@ impl Relay {
         if cap > 0 {
             for dev in a.owners.into_iter().filter(|d| *d != 0) {
                 let held = st
-                    .allocs
-                    .values()
-                    .filter(|x| x.active() && x.owners.contains(&dev))
+                    .active_allocs()
+                    .filter(|x| x.owners.contains(&dev))
                     .count();
                 if held >= cap {
                     self.refused_device.fetch_add(1, Ordering::Relaxed);
@@ -459,7 +468,7 @@ impl Relay {
         // Anti-abuse: the controller's owner cluster and its subnet.
         if let Some(q) = a.quota {
             let (mut owner, mut net) = (0u32, 0u32);
-            for x in st.allocs.values().filter(|x| x.active()) {
+            for x in st.active_allocs() {
                 if let Some(o) = x.quota {
                     owner += u32::from(o.owner == q.owner);
                     net += u32::from(o.net == q.net);
@@ -513,10 +522,14 @@ impl Relay {
             && let Some(a) = st.allocs.get_mut(&prev.0)
         {
             a.udp[usize::from(prev.1)] = None;
+            if !a.active() {
+                st.active.remove(&prev.0);
+            }
         }
         if let Some(a) = st.allocs.get_mut(&token) {
             a.udp[side] = Some(addr);
             a.last = now;
+            st.active.insert(token);
         }
         BindStatus::Ok
     }
@@ -535,6 +548,7 @@ impl Relay {
         {
             a.ws[usize::from(side.min(1))] = Some(tx);
             a.last = now;
+            st.active.insert(token);
         }
         s
     }
@@ -545,6 +559,9 @@ impl Relay {
             let slot = &mut a.ws[usize::from(side.min(1))];
             if slot.as_ref().is_some_and(|s| s.same_channel(tx)) {
                 *slot = None;
+            }
+            if !a.active() {
+                st.active.remove(token);
             }
         }
     }
@@ -643,10 +660,12 @@ impl Relay {
         });
         let State {
             allocs,
+            active,
             by_addr,
             owner_buckets,
             ..
         } = &mut *st;
+        active.retain(|t| allocs.contains_key(t));
         by_addr.retain(|_, (t, _)| allocs.contains_key(t));
         let live: std::collections::HashSet<u64> = allocs
             .values()
@@ -1208,6 +1227,30 @@ mod tests {
         assert!(r2.st().allocs.len() <= MAX_ALLOCS);
         assert!(r2.active() <= 2, "max_sessions enforced");
         assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    }
+
+    /// The kept set of active allocations follows every way a side is bound
+    /// or released: UDP, an address moving to another token, WebSocket, sweep.
+    #[test]
+    fn active_count_follows_binds_releases_and_sweep() {
+        let r = Relay::new(cfg());
+        let now = Instant::now();
+        let addr: SocketAddr = "198.51.100.1:1000".parse().unwrap();
+        let (t1, t2) = ([1u8; 16], [2u8; 16]);
+        assert!(r.allocate(t1, now) && r.allocate(t2, now));
+        assert_eq!(r.active(), 0);
+        assert_eq!(r.bind_udp(t1, 0, addr, now), BindStatus::Ok);
+        assert_eq!(r.active(), 1);
+        // The same address now belongs to t2: t1 has no side left.
+        assert_eq!(r.bind_udp(t2, 0, addr, now), BindStatus::Ok);
+        assert_eq!(r.active(), 1);
+        let (tx, _rx) = mpsc::channel(1);
+        assert_eq!(r.bind_ws(t1, 1, tx.clone(), now), BindStatus::Ok);
+        assert_eq!(r.active(), 2);
+        r.unbind_ws(&t1, 1, &tx);
+        assert_eq!(r.active(), 1);
+        r.sweep(now + Duration::from_secs(cfg().idle_timeout_secs + 1));
+        assert_eq!(r.active(), 0);
     }
 
     /// L4: once a side bound with its key (BIND_AUTH), the clear-text token
