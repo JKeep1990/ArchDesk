@@ -71,7 +71,7 @@ features = [
 
 # COM objects (#[implement]) for OLE drag & drop; already in the tree via `windows`.
 [target.'cfg(windows)'.dependencies.windows-core]
-version = "0.62"
+version = "0.101"
 
 # UI rendering (Direct2D/DirectWrite) and PNG snapshots (WIC); system DLLs only.
 [target.'cfg(windows)'.dependencies.windows]
