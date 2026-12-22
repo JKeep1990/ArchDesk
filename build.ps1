@@ -63,6 +63,13 @@ if (-not $SkipTests) {
     # parallel tests starve each other. The tests themselves are unchanged.
     Invoke-Step 'cargo test' { cargo test --workspace -- --test-threads=1 }
 }
+# The Android core has its own workspace and lock file (no rustls in the desktop build).
+$mobile = Join-Path $PSScriptRoot 'crates\mobile\Cargo.toml'
+Invoke-Step 'crates/mobile: fmt' { cargo fmt --manifest-path $mobile -- --check }
+Invoke-Step 'crates/mobile: clippy' { cargo clippy --manifest-path $mobile --target $target --all-targets -- -D warnings }
+if (-not $SkipTests) {
+    Invoke-Step 'crates/mobile: test' { cargo test --manifest-path $mobile --target $target }
+}
 Invoke-Step 'release build (Windows)' {
     cargo build --release --target $target -p archdesk -p archdesk-server
 }
@@ -90,6 +97,7 @@ if ($size -gt $SizeGateMB * 1MB) { throw "ArchDesk.exe exceeds the $SizeGateMB M
 # --- cargo deny ---------------------------------------------------------------
 if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
     Invoke-Step 'cargo deny (licenses, advisories, bans, sources)' { cargo deny check }
+    Invoke-Step 'cargo deny (crates/mobile: advisories)' { cargo deny --manifest-path $mobile --config (Join-Path $PSScriptRoot 'deny.toml') check advisories }
 } else {
     Write-Warning 'cargo-deny is not installed (cargo install cargo-deny); skipping licence/advisory check'
 }
