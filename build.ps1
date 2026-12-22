@@ -40,8 +40,19 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
     # Native tools write progress to stderr; in Windows PowerShell 5.1 that must not
     # be treated as a terminating error. Success is decided by the exit code.
     $ErrorActionPreference = 'Continue'
-    & $Body
-    if ($LASTEXITCODE -ne 0) { throw "$Name failed (exit $LASTEXITCODE)" }
+    $why = New-Object System.Collections.Generic.List[string]
+    & $Body | ForEach-Object {
+        $_
+        if ("$_" -match '\.\.\. FAILED$|panicked at ') { $why.Add("$_".Trim()) }
+    }
+    if ($LASTEXITCODE -ne 0) {
+        $code = $LASTEXITCODE
+        # On GitHub: the failed tests as an annotation, readable without the job log.
+        if ($env:GITHUB_ACTIONS) {
+            Write-Host "::error title=$Name::exit $code; $(($why | Select-Object -First 12) -join ' | ')"
+        }
+        throw "$Name failed (exit $code)"
+    }
 }
 
 function Find-VsTool([string]$Exe) {
