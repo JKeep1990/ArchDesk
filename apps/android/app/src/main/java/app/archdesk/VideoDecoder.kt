@@ -17,7 +17,11 @@ import android.view.Surface
  * Decoder delay = time from queueInputBuffer to the output buffer (the
  * presentation timestamp carries the monotonic queue time).
  */
-class VideoDecoder(private val onStats: (DecoderStats) -> Unit) {
+class VideoDecoder(
+    private val onStats: (DecoderStats) -> Unit,
+    /** The stream cannot go on without a new keyframe (called with the lock held: must not block). */
+    private val onNeedKey: () -> Unit,
+) {
     data class DecoderStats(
         val name: String,
         val lowLatency: Boolean,
@@ -28,7 +32,7 @@ class VideoDecoder(private val onStats: (DecoderStats) -> Unit) {
     )
 
     private val lock = Object()
-    private var codec: MediaCodec? = null
+    @Volatile private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private var width = 0
     private var height = 0
@@ -37,9 +41,11 @@ class VideoDecoder(private val onStats: (DecoderStats) -> Unit) {
     private var name = ""
     private var lowLatency = false
 
-    /** Frames since the last keyframe, replayed when the decoder (re)starts. */
-    private val gop = ArrayList<ByteArray>()
-    private var gopBytes = 0
+    /** Replayed when the decoder (re)starts. */
+    private val gop = GopBuffer(MAX_GOP_FRAMES, MAX_GOP_BYTES)
+
+    /** This session has sent video already (a restart then needs a keyframe). */
+    private var streaming = false
 
     private var frames = 0L
     private var dropped = 0L
@@ -61,27 +67,23 @@ class VideoDecoder(private val onStats: (DecoderStats) -> Unit) {
     }
 
     fun feed(data: ByteArray, key: Boolean) = synchronized(lock) {
-        if (key) {
-            gop.clear()
-            gopBytes = 0
-        }
-        if (gopBytes < MAX_GOP_BYTES) {
-            gop.add(data)
-            gopBytes += data.size
-        }
+        streaming = true
+        gop.add(data, key)
         val c = codec ?: return
         if (needKey && !key) {
             dropped++
             return
         }
-        if (queue(c, data, key)) needKey = false else needKey = true
+        needKey = !queue(c, data, key)
+        // Without this the picture would stay frozen: hosts send keyframes only on demand.
+        if (needKey) onNeedKey()
     }
 
     /** A new session: forget the old stream (no replay of its GOP). */
     fun reset() = synchronized(lock) {
         stop()
         gop.clear()
-        gopBytes = 0
+        streaming = false
         width = 0
         height = 0
     }
@@ -153,10 +155,13 @@ class VideoDecoder(private val onStats: (DecoderStats) -> Unit) {
         drain = t
         t.start()
         needKey = true
-        // Replay the current GOP so the picture appears without a new keyframe.
-        for ((i, f) in gop.withIndex()) {
-            if (queue(c, f, i == 0)) needKey = false
+        // Replay the frames since the last keyframe so the picture appears at
+        // once; without a complete run ask for a new keyframe.
+        for ((i, f) in gop.frames().withIndex()) {
+            needKey = !queue(c, f, i == 0)
+            if (needKey) break
         }
+        if (needKey && streaming) onNeedKey()
     }
 
     private fun stop() {
@@ -211,6 +216,7 @@ class VideoDecoder(private val onStats: (DecoderStats) -> Unit) {
         const val TAG = "ArchDesk"
         const val INPUT_WAIT_US = 20_000L
         const val OUTPUT_WAIT_US = 10_000L
-        const val MAX_GOP_BYTES = 16 shl 20
+        const val MAX_GOP_FRAMES = 30
+        const val MAX_GOP_BYTES = 4 shl 20
     }
 }

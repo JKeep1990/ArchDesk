@@ -1,62 +1,27 @@
 package app.archdesk
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
-/**
- * Small secrets (remembered passwords) wrapped with an AES-256-GCM key that
- * never leaves the Android Keystore: `base64([1 version][12 IV][ciphertext + tag])`.
- */
+/** Small secrets (remembered passwords): base64 of a [KeystoreBox] blob. */
 object SecretBox {
-    private const val ALIAS = "archdesk.secrets.v1"
-    private const val TRANSFORM = "AES/GCM/NoPadding"
-    private const val IV_LEN = 12
-    private const val VERSION: Byte = 1
+    private val box = KeystoreBox("archdesk.secrets.v1")
 
     fun seal(plain: String): String? = try {
-        val c = Cipher.getInstance(TRANSFORM)
-        c.init(Cipher.ENCRYPT_MODE, key())
-        val out = byteArrayOf(VERSION) + c.iv + c.doFinal(plain.toByteArray(Charsets.UTF_8))
-        Base64.encodeToString(out, Base64.NO_WRAP)
+        Base64.encodeToString(box.seal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     } catch (e: Exception) {
         Log.w("ArchDesk", "secret not sealed", e)
         null
     }
 
     fun open(sealed: String): String? = try {
-        val b = Base64.decode(sealed, Base64.NO_WRAP)
-        require(b.size > 1 + IV_LEN && b[0] == VERSION)
-        val c = Cipher.getInstance(TRANSFORM)
-        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 1, IV_LEN))
-        String(c.doFinal(b, 1 + IV_LEN, b.size - 1 - IV_LEN), Charsets.UTF_8)
+        String(box.open(Base64.decode(sealed, Base64.NO_WRAP)), Charsets.UTF_8)
     } catch (e: Exception) {
         Log.w("ArchDesk", "secret unreadable", e)
         null
-    }
-
-    private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        g.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .setRandomizedEncryptionRequired(true)
-                .build(),
-        )
-        return g.generateKey()
     }
 }
 

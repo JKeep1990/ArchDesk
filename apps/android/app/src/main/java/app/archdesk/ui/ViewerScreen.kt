@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -461,6 +462,12 @@ private fun ClipboardPanel(m: SessionModel, onDone: () -> Unit) {
 @Composable
 private fun ChatPanel(m: SessionModel) {
     var text by remember { mutableStateOf("") }
+    // A hardware keyboard types here, not on the PC, while the chat is open.
+    DisposableEffect(Unit) {
+        m.releaseKeys()
+        m.typingLocally = true
+        onDispose { m.typingLocally = false }
+    }
     val list = rememberLazyListState()
     LaunchedEffect(m.chat.size) {
         m.chatSeen()

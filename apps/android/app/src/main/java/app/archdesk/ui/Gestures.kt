@@ -38,10 +38,13 @@ class ViewTransform {
         private set
     var oy by mutableFloatStateOf(0f)
         private set
-    private var cw = 0f
-    private var ch = 0f
-    private var vw = 16f
-    private var vh = 9f
+
+    // Observable: the video view takes its size from them and must be measured
+    // again when they change (else it stays 1 x 1 px in a recreated activity).
+    private var cw by mutableFloatStateOf(0f)
+    private var ch by mutableFloatStateOf(0f)
+    private var vw by mutableFloatStateOf(16f)
+    private var vh by mutableFloatStateOf(9f)
 
     /** Fitted (zoom 1) size of the picture in the container. */
     val baseW: Float get() = if (cw / ch > vw / vh) ch * vw / vh else cw

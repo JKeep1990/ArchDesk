@@ -76,4 +76,22 @@
     <string name="text_fallback">Этот ПК принимает с телефона только латиницу. Обновите ArchDesk на ПК, чтобы печатать на любом языке.</string>
     <string name="err_tile_codec">Удалённый ПК передаёт видео в формате, который приложение пока не показывает (tile)</string>
     <string name="unit_ms">%1$d мс</string>
+
+    <!-- Why a connection failed or ended (Reason.kt) -->
+    <string name="err_locked_out">Слишком много неверных паролей. Удалённый ПК на время закрыл вход, попробуйте позже.</string>
+    <string name="err_wrong_password">Неверный пароль</string>
+    <string name="err_key_changed">Этот ПК показал не тот ключ, что в прошлый раз, поэтому подключение остановлено. Так бывает, только если на нём переустановили ArchDesk. Если не уверены, сначала спросите владельца ПК.</string>
+    <string name="err_impersonation">Удалённая сторона не подтвердила, что знает пароль. Возможно, кто-то выдаёт себя за этот ПК.</string>
+    <string name="err_bad_id">Проверьте ID: в нём опечатка или это не ID удалённого ПК</string>
+    <string name="err_offline">Удалённый ПК не в сети</string>
+    <string name="err_busy">Удалённый ПК занят другим сеансом</string>
+    <string name="err_declined">На удалённом ПК отклонили подключение</string>
+    <string name="err_no_answer">Удалённый ПК не ответил</string>
+    <string name="err_limited">Слишком много попыток. Подождите немного и повторите.</string>
+    <string name="err_incompatible">Разные версии ArchDesk: обновите программу на ПК и на телефоне</string>
+    <string name="err_no_path">ПК найден, но связаться с ним по сети не удаётся. Попробуйте другую сеть.</string>
+    <string name="err_lost">Связь потеряна</string>
+    <string name="err_closed_remotely">Сеанс завершили на удалённом ПК</string>
+    <string name="err_no_server">Нет связи с сервером. Проверьте интернет.</string>
+    <string name="forget_key">Забыть старый ключ</string>
 </resources>

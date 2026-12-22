@@ -77,4 +77,22 @@
     <string name="text_fallback">This PC accepts only Latin letters from the phone. Update ArchDesk on the PC to type in any language.</string>
     <string name="err_tile_codec">The remote PC sends a video format this app cannot show yet (tile codec)</string>
     <string name="unit_ms">%1$d ms</string>
+
+    <!-- Why a connection failed or ended (Reason.kt) -->
+    <string name="err_locked_out">Too many wrong passwords. The remote PC refuses connections for a while, try again later.</string>
+    <string name="err_wrong_password">Wrong password</string>
+    <string name="err_key_changed">This PC shows a different key than last time, so the connection was stopped. That is expected only if ArchDesk was reinstalled there. If you are not sure, ask the owner of the PC first.</string>
+    <string name="err_impersonation">The remote side did not prove that it knows the password. Someone may be impersonating the PC.</string>
+    <string name="err_bad_id">Check the ID: it has a typo or is not a remote PC\'s ID</string>
+    <string name="err_offline">The remote PC is offline</string>
+    <string name="err_busy">The remote PC is busy with another session</string>
+    <string name="err_declined">The connection was declined on the remote PC</string>
+    <string name="err_no_answer">The remote PC did not answer</string>
+    <string name="err_limited">Too many attempts. Wait a little and try again.</string>
+    <string name="err_incompatible">Different ArchDesk versions: update ArchDesk on the PC and on the phone</string>
+    <string name="err_no_path">The PC was found, but no network path to it works. Try another network.</string>
+    <string name="err_lost">The connection was lost</string>
+    <string name="err_closed_remotely">The session was ended on the remote PC</string>
+    <string name="err_no_server">Cannot reach the server. Check the internet connection.</string>
+    <string name="forget_key">Forget the old key</string>
 </resources>

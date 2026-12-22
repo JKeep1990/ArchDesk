@@ -29,4 +29,42 @@ class InputLogicTest {
         assertEquals(Keys.Typed(Keys.Scan(Keys.SPACE), false), Keys.ascii(' '))
         assertNull(Keys.ascii('ж'))
     }
+
+    @Test
+    fun gopBufferReplaysAWholeRunOrNothing() {
+        fun f(n: Int) = ByteArray(10) { n.toByte() }
+        val g = GopBuffer(maxFrames = 3, maxBytes = 1000)
+        g.add(f(1), key = false)
+        assertEquals("no keyframe yet", 0, g.frames().size)
+        g.add(f(2), key = true)
+        g.add(f(3), key = false)
+        assertEquals(listOf(2, 3), g.frames().map { it[0].toInt() })
+        g.add(f(4), key = false)
+        g.add(f(5), key = false)
+        assertEquals("over the limit: dropped as a whole", 0, g.frames().size)
+        g.add(f(6), key = false)
+        assertEquals("no run without its keyframe", 0, g.frames().size)
+        g.add(ByteArray(5000) { 7 }, key = true)
+        assertEquals("a big keyframe alone is kept", 1, g.frames().size)
+        g.add(f(8), key = false)
+        assertEquals(0, g.frames().size)
+    }
+
+    @Test
+    fun coreReasonsAreRecognised() {
+        // Texts of crates/signal, crates/session, crates/proto, crates/mobile and the server.
+        assertEquals(Reason.WRONG_PASSWORD, Reason.of("wrong password"))
+        assertEquals(Reason.LOCKED_OUT, Reason.of("locked out for 30 s after wrong passwords"))
+        assertEquals(Reason.LOCKED_OUT, Reason.of("too many wrong passwords"))
+        assertEquals(Reason.OFFLINE, Reason.of("the remote device is offline"))
+        assertEquals(Reason.DECLINED, Reason.of("declined by the remote user"))
+        assertEquals(Reason.NO_ANSWER, Reason.of("the remote user did not answer"))
+        assertEquals(Reason.NO_ANSWER, Reason.of("timed out waiting for the remote side"))
+        assertEquals(Reason.LIMITED, Reason.of("too many connect requests (retry in 5 s)"))
+        assertEquals(Reason.BAD_ID, Reason.of("the ID contains a typo (check digit mismatch)"))
+        assertEquals(Reason.KEY_CHANGED, Reason.of("the remote PC presented a different key than before; session stopped"))
+        assertEquals(Reason.LOST, Reason.of("signaling connection lost"))
+        assertEquals(Reason.NO_SERVER, Reason.of("cannot resolve example.org: no address"))
+        assertNull(Reason.of("something new"))
+    }
 }

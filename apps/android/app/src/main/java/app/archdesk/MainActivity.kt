@@ -7,20 +7,23 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import app.archdesk.ui.ArchDeskTheme
 import app.archdesk.ui.HomeScreen
 import app.archdesk.ui.ViewerScreen
 
 class MainActivity : ComponentActivity() {
-    private lateinit var model: SessionModel
+    private val model: SessionModel by viewModels {
+        viewModelFactory { initializer { SessionModel(applicationContext) } }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // configChanges in the manifest: rotation does not recreate the activity.
-        model = SessionModel(applicationContext)
         // Edge to edge: screens pad themselves (system bars, IME insets).
         enableEdgeToEdge()
         setContent {
@@ -34,10 +37,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Closing the app (not rotating) ends the session at once instead of leaving the PC waiting. */
-    override fun onDestroy() {
-        if (isFinishing) model.disconnect()
-        super.onDestroy()
+    override fun onStart() {
+        super.onStart()
+        model.foreground()
+    }
+
+    override fun onStop() {
+        // A recreated activity comes right back.
+        if (!isChangingConfigurations) model.background()
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) model.releaseKeys()
     }
 
     /** During a session: screen stays on, system bars hidden (swipe shows them). */
@@ -60,10 +73,10 @@ class MainActivity : ComponentActivity() {
             if (event.keyCode == KeyEvent.KEYCODE_BACK && event.isFromSource(InputDevice.SOURCE_MOUSE)) return true
             val physical = event.device?.let { !it.isVirtual } ?: false
             val s = Keys.scan(event.keyCode)
-            if (physical && s != null && event.keyCode != KeyEvent.KEYCODE_BACK &&
+            if (physical && !model.typingLocally && s != null && event.keyCode != KeyEvent.KEYCODE_BACK &&
                 (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
             ) {
-                model.key(s.code, s.extended, event.action == KeyEvent.ACTION_UP)
+                model.key(s, event.action == KeyEvent.ACTION_UP)
                 return true
             }
         }

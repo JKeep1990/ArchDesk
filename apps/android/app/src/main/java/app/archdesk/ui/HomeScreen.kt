@@ -60,11 +60,13 @@ import kotlinx.coroutines.delay
 fun HomeScreen(m: SessionModel) {
     var id by remember { mutableStateOf(m.lastId) }
     var password by remember { mutableStateOf(m.book.password(m.lastId) ?: "") }
-    var remember by remember { mutableStateOf(m.book.get(m.lastId)?.sealedPassword != null) }
+    // The password belongs to the saved PC, not typed here: it must not stay for another ID.
+    var filled by remember { mutableStateOf(password.isNotEmpty()) }
+    var remember by remember { mutableStateOf(filled) }
     var serverDialog by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(if (m.book.all().any { it.favourite }) 0 else 1) }
     var bookVersion by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { m.warmUp() }
+    val entries = remember(bookVersion) { m.book.all() }
     val canConnect = !m.busy && id.length == ID_DIGITS && password.isNotEmpty() && m.server.isNotEmpty()
     val connect = {
         if (canConnect) m.connect(id, password, remember)
@@ -99,9 +101,11 @@ fun HomeScreen(m: SessionModel) {
                     imeAction = ImeAction.Next,
                 ) { v ->
                     id = v.filter { it.isDigit() }.take(ID_DIGITS)
-                    m.book.password(id)?.let {
-                        password = it
-                        remember = true
+                    val saved = if (id.length == ID_DIGITS) m.book.password(id) else null
+                    if (saved != null || filled) {
+                        password = saved ?: ""
+                        remember = saved != null
+                        filled = saved != null
                     }
                 }
                 Field(
@@ -114,7 +118,10 @@ fun HomeScreen(m: SessionModel) {
                     secret = true,
                     imeAction = ImeAction.Go,
                     onGo = connect,
-                ) { password = it }
+                ) {
+                    password = it
+                    filled = false
+                }
                 CheckRow(stringResource(R.string.remember_password), remember) { remember = it }
                 PrimaryButton(
                     text = if (m.busy) stateText(m.state) else stringResource(R.string.connect),
@@ -137,12 +144,15 @@ fun HomeScreen(m: SessionModel) {
                         if (m.canReconnect) {
                             SecondaryButton(stringResource(R.string.reconnect)) { m.reconnect() }
                         }
+                        if (m.keyChanged) {
+                            SecondaryButton(stringResource(R.string.forget_key), danger = true) { m.forgetHostKey() }
+                        }
                     }
                 }
             }
             key(bookVersion) {
                 AddressBook(
-                    entries = m.book.all(),
+                    entries = entries,
                     tab = tab,
                     onTab = { tab = it },
                     onPick = { e ->
@@ -150,6 +160,7 @@ fun HomeScreen(m: SessionModel) {
                         val pw = m.book.password(e.id)
                         password = pw ?: ""
                         remember = pw != null
+                        filled = pw != null
                         if (pw != null && !m.busy && m.server.isNotEmpty()) m.connect(e.id, pw, true)
                     },
                     onStar = { e ->
@@ -157,7 +168,7 @@ fun HomeScreen(m: SessionModel) {
                         bookVersion++
                     },
                     onRemove = { e ->
-                        m.book.remove(e.id)
+                        m.forget(e.id)
                         bookVersion++
                     },
                 )
@@ -469,9 +480,8 @@ private fun ServerDialog(m: SessionModel, onClose: () -> Unit) {
         ModalButtons {
             SecondaryButton(stringResource(R.string.cancel), onClick = onClose)
             SecondaryButton(stringResource(R.string.save)) {
-                m.server = server
+                m.changeServer(server)
                 onClose()
-                m.warmUp()
             }
         }
     }
