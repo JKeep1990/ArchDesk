@@ -1,7 +1,7 @@
 # Architecture overview
 Keywords: crates, modules, process model, threads, service, helper, data flow, controller, host, server
 Files: Cargo.toml (workspace); apps/archdesk/src/main.rs (`main`, `setup_console`, `attach_console`); apps/archdesk/src/cli.rs (`parse`, `run`, `Command`), apps/archdesk/src/cli/platform.rs (Windows command bodies); crates/*; apps/archdesk-server/src/*
-Last verified: 2026-11-30
+Last verified: 2026-12-11
 
 ## Workspace map
 - `crates/proto` - `proto/signaling.proto`, `proto/peer.proto` (prost + protox, no protoc); `version.rs` (`PROTO_VERSION`), `device_id.rs` (9 digits + Luhn), `relay.rs` (UDP relay wire), `auth.rs`, `codec.rs`.
@@ -15,7 +15,7 @@ Last verified: 2026-11-30
 - `apps/archdesk-server` - axum server: `api.rs` (register, WS), `hub.rs` (presence, routing, resume), `relay.rs` (UDP 8953/8954), `store.rs` (redb), `ratelimit.rs`, `metrics.rs`, `config.rs`; `examples/sigload.rs` (load tool).
 
 ## Process model (one exe, role by arguments)
-- No args -> main window (`ui::run`); CLI flags -> console command (attaches to parent console; window / background modes get none: config-cli "Console"). Every mode first calls `keep_mta_alive` (CoIncrementMTAUsage: WinRT factories never dangle).
+- No args -> main window (`ui::run`; one per ID and session since 2026-12-11: a second launch hands over to the running window and exits, ui-system.md "Windows", `ui/instance.rs`); CLI flags -> console command (attaches to parent console; window / background modes get none: config-cli "Console"). Every mode first calls `keep_mta_alive` (CoIncrementMTAUsage: WinRT factories never dangle).
 - `--service` -> `ArchDeskSvc` (LocalSystem, session 0): ID, signaling, transport, PAKE, trust; online before logon.
 - `--tray-agent` -> call notifier (1.12) as the logged-on user, started and supervised by the service (`unattended::AgentSup`); tray icon + invitation toasts, companion login with `Hello.ui_role` = agent (own route slot `AGENT_BIT`). See calls.md.
 - `--helper --ipc <in>,<out>` -> SYSTEM process in the console session, started by the service only for a session: capture/encode, input, clipboard bridge, loopback audio. No network; anonymous inherited pipes (`helper_ipc.rs`, length-prefixed prost frames); the helper inherits only those two pipe ends (handle list, `inherit.rs`, security.md audit #13).

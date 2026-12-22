@@ -20,6 +20,7 @@ pub(crate) mod gfx;
 pub(crate) mod host;
 pub(crate) mod icons;
 pub(crate) mod incoming;
+pub(crate) mod instance;
 pub(crate) mod invite_picker;
 pub(crate) mod layout;
 mod main_win;
@@ -463,6 +464,25 @@ pub(crate) fn set_config_path(p: &std::path::Path) {
 pub static PENDING_ANSWER: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn run(paths: Paths, cfg: ClientConfig) -> Result<ExitCode, String> {
+    // One window per ID and session: a second launch hands its intent to the
+    // running window and exits (instance.rs); an update restart never defers.
+    let intent = {
+        let answer = PENDING_ANSWER.lock().ok().and_then(|p| p.clone());
+        let ended = crate::session_ui::LAST_ENDED
+            .lock()
+            .ok()
+            .and_then(|l| l.clone());
+        instance::intent_of(
+            answer.as_deref(),
+            ended.as_ref().map(|(p, w)| (p.as_str(), w.as_str())),
+        )
+    };
+    let startup = crate::updates::startup();
+    let skip = instance::bypass(startup.updated_from.is_some(), startup.ack.is_some());
+    init_prefs(&cfg);
+    if let instance::Acquire::Exit = instance::acquire(&paths.data_dir, &intent, skip) {
+        return Ok(ExitCode::SUCCESS);
+    }
     let _ = CONFIG_PATH.set(paths.config.clone());
     // The notifier agent (installed exe) follows this window's settings.
     agent::remember_config(&paths.config);
@@ -483,6 +503,7 @@ pub fn run(paths: Paths, cfg: ClientConfig) -> Result<ExitCode, String> {
     if hwnd.is_null() {
         return Err("could not create the main window".into());
     }
+    instance::window_up(hwnd);
     // SAFETY: our window.
     unsafe { ShowWindow(hwnd, SW_SHOW) };
     // Started by an in-app update: the old process waits for this window.

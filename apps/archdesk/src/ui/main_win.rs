@@ -59,6 +59,8 @@ const T_SVC: u32 = 10;
 pub(crate) const T_UPDATE: u32 = 11;
 /// After an update: does the service need this exe too (once, ~2 s after start).
 pub(crate) const T_UPD_SVC: u32 = 12;
+/// A second launch handed an intent over (`instance::take_inbox`).
+pub(crate) const T_HANDOFF: u32 = 13;
 const RETRY: Id = 19;
 const RECONNECT: Id = 20;
 const THEME_TOGGLE: Id = 21;
@@ -1757,6 +1759,8 @@ impl MainWin {
                                 h.after(T_ANSWER, 1000);
                             }
                             Some(1) => self.open_settings(h, 2),
+                            // Handed over to a window the user already had open: keep it.
+                            _ if super::incoming::answer_handed() => {}
                             _ => {
                                 // Started only for this invitation: end it.
                                 self.quitting = true;
@@ -1772,6 +1776,11 @@ impl MainWin {
                             }
                         }
                     }
+                }
+            }
+            Ev::Timer(T_HANDOFF) => {
+                for intent in super::instance::take_inbox() {
+                    self.on_handoff(h, intent);
                 }
             }
             Ev::Timer(T_COPIED) => h.invalidate(),
@@ -2412,16 +2421,7 @@ impl MainWin {
                     }
                     if s == NetState::Online {
                         self.query_presence(h);
-                        // Started by the notifier agent's Join (`--answer-call`).
-                        let spec = super::PENDING_ANSWER.lock().ok().and_then(|mut p| p.take());
-                        if let Some((id, inviter, muted, camera)) =
-                            spec.as_deref().and_then(super::incoming::parse_answer_spec)
-                        {
-                            tracing::info!(
-                                "[calls] joining the invitation accepted in the notifier"
-                            );
-                            super::incoming::join(h.hwnd, h.hwnd, id, inviter, muted, camera);
-                        }
+                        self.join_pending(h);
                     }
                     let had = self.m.banner(now).is_some();
                     if s == NetState::Online {
@@ -2581,6 +2581,42 @@ impl MainWin {
         self.m.upd = crate::updates::state();
         super::settings::refresh_updates();
         h.invalidate();
+    }
+
+    /// Joins the invitation accepted in the notifier (`--answer-call`, or
+    /// handed over by one), once online.
+    fn join_pending(&mut self, h: &mut Host) {
+        let spec = super::PENDING_ANSWER.lock().ok().and_then(|mut p| p.take());
+        if let Some((id, inviter, muted, camera)) =
+            spec.as_deref().and_then(super::incoming::parse_answer_spec)
+        {
+            tracing::info!("[calls] joining the invitation accepted in the notifier");
+            super::incoming::join(h.hwnd, h.hwnd, id, inviter, muted, camera);
+        }
+    }
+
+    /// An intent handed over by a second launch (the window is already in
+    /// front: `instance::on_copydata`).
+    fn on_handoff(&mut self, h: &mut Host, intent: super::instance::Intent) {
+        use super::instance::Intent;
+        match intent {
+            Intent::Show => {}
+            Intent::Answer(spec) => {
+                if super::incoming::parse_answer_spec(&spec).is_none() {
+                    return;
+                }
+                if let Ok(mut p) = super::PENDING_ANSWER.lock() {
+                    *p = Some(spec);
+                }
+                super::incoming::answer_handoff();
+                if self.m.net == NetState::Online {
+                    super::incoming::answer_net(true, None);
+                    self.join_pending(h);
+                }
+                h.after(T_ANSWER, 1000);
+            }
+            Intent::Ended { peer, why } => self.session_ended(h, &peer, &why),
+        }
     }
 
     /// Back from a session: the main window comes forward (restored if

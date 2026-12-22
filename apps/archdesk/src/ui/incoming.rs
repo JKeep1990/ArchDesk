@@ -271,6 +271,24 @@ pub fn answer_begin() {
         });
 }
 
+/// The invitation was handed over to a window that already ran (a second
+/// launch with `--answer-call`, ui/instance.rs): same watch, but no zombie
+/// guard and the window stays open on failure.
+static ANSWER_HANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Starts watching a handed-over invitation (see [`ANSWER_HANDED`]).
+pub fn answer_handoff() {
+    ANSWER.with(|a| *a.borrow_mut() = Some(AnswerWatch::new(Instant::now())));
+    ANSWER_HANDED.store(true, std::sync::atomic::Ordering::Relaxed);
+    ANSWER_JOINED.store(false, std::sync::atomic::Ordering::Relaxed);
+    super::agent::write_answer_status("starting");
+}
+
+/// The current answer watch belongs to a handed-over invitation.
+pub fn answer_handed() -> bool {
+    ANSWER_HANDED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn answer_net(online: bool, err: Option<&str>) {
     ANSWER.with(|a| {
         if let Some(w) = a.borrow_mut().as_mut() {

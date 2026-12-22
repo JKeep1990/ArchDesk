@@ -402,8 +402,7 @@ impl Host {
 
     /// One-shot [`Ev::Timer`] after `ms`.
     pub fn after(&mut self, token: u32, ms: u32) {
-        // SAFETY: our window.
-        unsafe { SetTimer(self.hwnd, DEADLINE_BASE + token as usize, ms.max(1), None) };
+        after_hwnd(self.hwnd, token, ms);
     }
 
     /// Replaces a field's text (the view updates its own model first).
@@ -946,6 +945,13 @@ fn lparam_xy(lp: LPARAM) -> (i32, i32) {
     )
 }
 
+/// [`Host::after`] for a host window without its view at hand (the deadline
+/// arrives as `Ev::Timer(token)`; it fires again while the view is busy).
+pub(crate) fn after_hwnd(hwnd: HWND, token: u32, ms: u32) {
+    // SAFETY: a host window of this thread.
+    unsafe { SetTimer(hwnd, DEADLINE_BASE + token as usize, ms.max(1), None) };
+}
+
 fn dispatch(inner: &mut Inner, ev: Ev) -> bool {
     let Inner { host, view } = inner;
     view.event(host, ev)
@@ -1030,6 +1036,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
     if msg == WM_ERASEBKGND {
         return 1;
+    }
+    // A second launch handing over to the main window (works while a modal
+    // dialog of the window holds the view).
+    if msg == WM_COPYDATA
+        && let Some(r) = super::instance::on_copydata(hwnd, lp)
+    {
+        return r;
     }
     // Everything else needs the state; re-entrant messages (sent while a
     // handler runs a modal loop) fall back to default processing.

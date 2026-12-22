@@ -834,6 +834,9 @@ strings! {
     TrayQuit => "Quit ArchDesk", "Выйти из ArchDesk";
     TrayMainTip => "ArchDesk: online, click to open", "ArchDesk: в сети, нажмите, чтобы открыть";
     TrayStillRunning => "ArchDesk keeps running here: click the icon to open it, right click for favorites and quit", "ArchDesk продолжает работать здесь: нажмите на значок, чтобы открыть; правый клик — избранное и выход";
+    InstanceStuck => "ArchDesk is already running on this PC but does not respond.\r\n\r\nWait a moment and try again, or end the running copy and open a new one.", "ArchDesk уже запущен на этом ПК, но не отвечает.\r\n\r\nПодождите немного и повторите, или завершите запущенную копию и откройте новую.";
+    InstanceRetry => "Try again", "Повторить";
+    InstanceEnd => "End it and open", "Завершить и открыть";
     TipTray => "Close and minimise hide the window to the notification area; ArchDesk stays online for connections", "Закрытие и сворачивание прячут окно в область уведомлений; ArchDesk остаётся в сети";
     ViewOnly => "View only", "Только просмотр";
     Disconnect => "Disconnect", "Отключить";

@@ -209,10 +209,9 @@ pub fn spawn_window(extra: &[String]) -> std::io::Result<std::process::Child> {
     std::process::Command::new(exe).args(args).spawn()
 }
 
+/// Tray "Open": starts the window; when one runs already (maybe hidden in
+/// its tray), the started process brings it forward and exits (ui/instance.rs).
 fn open_window() {
-    if window_running() {
-        return;
-    }
     let _ = spawn_window(&[]);
 }
 
