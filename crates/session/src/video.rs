@@ -117,6 +117,12 @@ impl Reassembler {
         self.need_key
     }
 
+    /// The local decoder lost its reference (dropped input, restarted): hand
+    /// out nothing until the next keyframe.
+    pub fn require_key(&mut self) {
+        self.need_key = true;
+    }
+
     /// Adds a VIDEO payload (with the channel byte); returns frames ready to decode.
     pub fn push(&mut self, p: &[u8], now: Instant) -> Vec<Frame> {
         if p.len() < HDR || p[0] != CH_VIDEO {

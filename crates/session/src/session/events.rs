@@ -146,6 +146,12 @@ impl Session {
                     self.send_ctrl(Pb::SelectMonitor(peer::SelectMonitor { index: i }));
                 }
             }
+            Ev::Cmd(Command::RequestKeyframe) => {
+                if self.cfg.role == Role::Controller && self.phase == Phase::Active {
+                    self.reasm.require_key();
+                    self.maybe_key_request(Instant::now());
+                }
+            }
             Ev::Cmd(Command::AllowInput(on)) => {
                 self.input_allowed = on;
                 if !on && let Some(i) = self.input.as_mut() {

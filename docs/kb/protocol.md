@@ -13,7 +13,7 @@ Last verified: 2026-11-30
 
 ## Signaling (WSS, `Envelope`)
 - Login: `Hello` -> `Challenge{nonce}` -> `Auth{sig}` -> `Welcome` (carries `resume_token`, `heartbeat_s`); resume token = login without challenge.
-- `Ping/Pong` heartbeat 25 s (server closes after 65 s silence).
+- `Ping/Pong` heartbeat 25 s (server closes after 65 s silence, the client after 55 s). `ConnectReject` / `CandidateUpdate` are matched to the request (envelope ID or session token): late ones of an earlier attempt are ignored.
 - Session setup: `ConnectRequest` -> `ConnectAck{session_token}`; host gets `IncomingRequest` (+`RelayInfo`) -> `ConnectAnswer` / `ConnectReject{reason incl. TIMEOUT, CANCELLED}`; `CandidateUpdate` trickle; `RelayAllocated`, `RelayBudget`; `SessionReport` (path, NAT pair, direct_ms, switches); `PresenceQuery/Reply`; `Error{code}`.
 - HTTP: `GET/POST /api/v1/register` (`RegisterParams{pow_bits}` / `RegisterRequest/Response`, protobuf body), `GET /api/v1/version`, `GET /healthz`.
 

@@ -18,8 +18,14 @@ use tungstenite::{Message, client::IntoClientRequest};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
-/// A blocked reader gives the socket to a sender at least this often.
+/// Longest read while the socket is locked (a TLS record arriving in pieces):
+/// a sender waits at most this long.
 const POLL: Duration = Duration::from_millis(5);
+/// An idle reader waits for data outside the lock and looks up this often
+/// (`close` shuts the socket down, which ends the wait at once).
+const IDLE_WAIT: Duration = Duration::from_secs(5);
+/// Extra flushes of a queued WebSocket frame before the send fails.
+const FLUSH_RETRIES: u32 = 3;
 const MAX_HTTP_BODY: usize = 1 << 20;
 const MAX_WS_MESSAGE: usize = 4 << 20;
 
@@ -29,6 +35,22 @@ pub struct Url {
     pub port: u16,
     /// Path + query, starting with '/'.
     pub path: String,
+}
+
+impl Url {
+    /// `Host` header: brackets around IPv6, the port unless it is the default.
+    fn authority(&self) -> String {
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        if self.port == if self.secure { 443 } else { 80 } {
+            host
+        } else {
+            format!("{host}:{}", self.port)
+        }
+    }
 }
 
 /// Loopback hosts may use plain http/ws.
@@ -191,7 +213,7 @@ pub fn http(
     let mut head = format!(
         "{method} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: ArchDesk-Android\r\nContent-Length: {}\r\n",
         u.path,
-        u.host,
+        u.authority(),
         body.len()
     );
     if !content_type.is_empty() {
@@ -266,11 +288,33 @@ pub fn http(
     Ok((status, out))
 }
 
-/// A WebSocket shared by a blocking reader and concurrent senders: the
-/// reader holds the socket for at most [`POLL`] per attempt (short read
-/// timeout), so a sender waits at most that long.
+/// Waits until `s` has data, was closed, or `timeout` passed. No wake-ups
+/// while the connection is idle (the app stays logged in on the home screen).
+#[cfg(unix)]
+fn wait_readable(s: &TcpStream, timeout: Duration) {
+    use std::os::fd::AsRawFd;
+    let mut p = libc::pollfd {
+        fd: s.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: one valid pollfd for a descriptor `s` keeps open.
+    unsafe { libc::poll(&mut p, 1, ms) };
+}
+
+/// PC builds (unit tests only): the short read timeout does the waiting.
+#[cfg(not(unix))]
+fn wait_readable(_s: &TcpStream, _timeout: Duration) {
+    std::thread::yield_now();
+}
+
+/// A WebSocket shared by a blocking reader and concurrent senders. The reader
+/// waits for data without the lock and reads with a short timeout ([`POLL`]).
 pub struct Ws {
     ws: Mutex<WebSocket<Stream>>,
+    /// The same socket, to wait on without the lock.
+    sock: TcpStream,
     closed: std::sync::atomic::AtomicBool,
 }
 
@@ -311,30 +355,31 @@ impl Ws {
                 e => WsOpenError::Other(format!("WebSocket handshake: {e}")),
             },
         )?;
-        ws.get_ref()
-            .tcp()
+        let tcp = ws.get_ref().tcp();
+        let sock = tcp
             .set_read_timeout(Some(POLL))
+            .and_then(|()| tcp.try_clone())
             .map_err(|e| WsOpenError::Other(e.to_string()))?;
         Ok(Ws {
             ws: Mutex::new(ws),
+            sock,
             closed: Default::default(),
         })
     }
 
     pub fn send(&self, data: &[u8]) -> Result<(), String> {
         let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
-        loop {
-            match ws.send(Message::Binary(data.to_vec().into())) {
-                Ok(()) => return Ok(()),
-                // A frame is queued; a short read timeout can interrupt the flush.
-                Err(e) if would_block(&e) => match ws.flush() {
-                    Ok(()) => return Ok(()),
-                    Err(e) if would_block(&e) => continue,
-                    Err(e) => return Err(e.to_string()),
-                },
-                Err(e) => return Err(e.to_string()),
+        let mut r = ws.send(Message::Binary(data.to_vec().into()));
+        // Interrupted while flushing: the frame is queued, so only flush again
+        // (sending again would duplicate it). The socket's write timeout is
+        // long already: give up after a few rounds instead of holding the lock.
+        for _ in 0..FLUSH_RETRIES {
+            match &r {
+                Err(e) if would_block(e) => r = ws.flush(),
+                _ => break,
             }
         }
+        r.map_err(|e| e.to_string())
     }
 
     pub fn recv(&self) -> Result<Option<Vec<u8>>, String> {
@@ -351,7 +396,8 @@ impl Ws {
                 Ok(Message::Binary(b)) => return Ok(Some(b.to_vec())),
                 Ok(Message::Close(_)) => return Ok(None),
                 Ok(_) => {}
-                Err(e) if would_block(&e) => std::thread::yield_now(),
+                // Everything received so far is handled: wait for more.
+                Err(e) if would_block(&e) => wait_readable(&self.sock, IDLE_WAIT),
                 Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                     return Ok(None);
                 }
@@ -440,5 +486,53 @@ mod tests {
         assert!(parse_url("ws://10.0.2.2:8950/ws", true).is_ok());
         let u = parse_url("http://[::1]:80/x?y", false).unwrap();
         assert_eq!((u.host.as_str(), u.path.as_str()), ("::1", "/x?y"));
+    }
+
+    #[test]
+    fn host_header() {
+        let h = |s: &str| parse_url(s, true).unwrap().authority();
+        assert_eq!(h("wss://example.org/x"), "example.org");
+        assert_eq!(h("wss://example.org:443/x"), "example.org");
+        assert_eq!(h("wss://example.org:8443/x"), "example.org:8443");
+        assert_eq!(h("http://127.0.0.1:8950/x"), "127.0.0.1:8950");
+        assert_eq!(h("http://[::1]:8950/x"), "[::1]:8950");
+        assert_eq!(h("http://[::1]/x"), "[::1]");
+    }
+
+    /// Reader and senders at the same time over a real socket: every message
+    /// arrives once and in order; `close` wakes the blocked reader.
+    #[test]
+    fn concurrent_send_and_recv() {
+        const N: u32 = 200;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut ws = tungstenite::accept(s).unwrap();
+            while let Ok(m) = ws.read() {
+                if m.is_binary() && ws.send(m).is_err() {
+                    break;
+                }
+            }
+        });
+        let ws = Arc::new(Ws::connect(&format!("ws://127.0.0.1:{port}/"), false).unwrap());
+        let r = Arc::clone(&ws);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            while let Ok(Some(m)) = r.recv() {
+                let _ = tx.send(u32::from_le_bytes(m.try_into().unwrap()));
+            }
+        });
+        for i in 0..N {
+            ws.send(&i.to_le_bytes()).unwrap();
+        }
+        for i in 0..N {
+            assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(i));
+        }
+        let t = std::time::Instant::now();
+        ws.close();
+        reader.join().unwrap();
+        assert!(t.elapsed() < Duration::from_secs(2));
+        server.join().unwrap();
     }
 }

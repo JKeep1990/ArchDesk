@@ -12,7 +12,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use archdesk_proto::auth;
@@ -232,9 +232,34 @@ struct Shared {
     ws: Box<dyn WsConn>,
     send_lock: Mutex<()>,
     next_id: AtomicU64,
+    /// Messages received so far and when the last one came (any message, the
+    /// heartbeat's Pong included).
+    heard: Mutex<(u64, Instant)>,
+    heard_cv: Condvar,
+}
+
+/// No message for this long although a heartbeat every `every` asks for a
+/// Pong: the connection is dead (a phone that changed networks, a PC that
+/// slept) even if TCP has not noticed.
+fn is_silent(since_last: Duration, every: Duration) -> bool {
+    since_last > every * 2 + Duration::from_secs(5)
 }
 
 impl Shared {
+    fn note_heard(&self) {
+        let mut h = self.heard.lock().unwrap_or_else(|e| e.into_inner());
+        *h = (h.0 + 1, Instant::now());
+        self.heard_cv.notify_all();
+    }
+
+    fn since_heard(&self) -> Duration {
+        self.heard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
+            .elapsed()
+    }
+
     fn send(&self, body: Body) -> Result<u64, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let _g = self.send_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -341,6 +366,8 @@ impl Signal {
             ws,
             send_lock: Mutex::new(()),
             next_id: AtomicU64::new(1),
+            heard: Mutex::new((0, Instant::now())),
+            heard_cv: Condvar::new(),
         });
         let o = |e: String| LoginError::Other(e);
         let comp = ident.companion();
@@ -420,9 +447,18 @@ impl Signal {
         let rx_thread = std::thread::Builder::new()
             .name("signal-rx".into())
             .spawn(move || {
-                while let Ok(e) = recv_env(reader.ws.as_ref()) {
-                    if !matches!(e.body, Some(Body::Pong(_))) {
-                        sink(Some(e));
+                loop {
+                    match recv_env(reader.ws.as_ref()) {
+                        Ok(e) => {
+                            reader.note_heard();
+                            if !matches!(e.body, Some(Body::Pong(_))) {
+                                sink(Some(e));
+                            }
+                        }
+                        Err(reason) => {
+                            tracing::info!(%reason, "signaling connection closed");
+                            break;
+                        }
                     }
                 }
                 sink(None);
@@ -436,6 +472,16 @@ impl Signal {
             .spawn(move || {
                 // Sleeps until the next heartbeat or until the Signal is dropped.
                 while let Err(RecvTimeoutError::Timeout) = stop_rx.recv_timeout(every) {
+                    let quiet = pinger.since_heard();
+                    if is_silent(quiet, every) {
+                        tracing::warn!(
+                            quiet_s = quiet.as_secs(),
+                            "the server stopped answering: closing the signaling connection"
+                        );
+                        // Wakes the reader, which reports the loss.
+                        pinger.ws.close();
+                        break;
+                    }
                     if pinger.send(Body::Ping(sig::Ping { t: now_ms() })).is_err() {
                         break;
                     }
@@ -478,6 +524,28 @@ impl Signal {
                 }
             }
         }
+    }
+
+    /// Asks the server for a Pong and waits for any message: `false` = this
+    /// connection is dead, log in again. For callers that kept a Signal for a
+    /// long time (a phone app back from the background).
+    pub fn check_alive(&self, timeout: Duration) -> bool {
+        if self.threads.first().is_none_or(|rx| rx.is_finished()) {
+            return false;
+        }
+        let guard = self.shared.heard.lock().unwrap_or_else(|e| e.into_inner());
+        let before = guard.0;
+        drop(guard);
+        if self.send(Body::Ping(sig::Ping { t: now_ms() })).is_err() {
+            return false;
+        }
+        let guard = self.shared.heard.lock().unwrap_or_else(|e| e.into_inner());
+        let (guard, _) = self
+            .shared
+            .heard_cv
+            .wait_timeout_while(guard, timeout, |h| h.0 == before)
+            .unwrap_or_else(|e| e.into_inner());
+        guard.0 != before
     }
 
     /// Threads still running (diagnostics, tests).
@@ -552,6 +620,18 @@ pub fn reject_reason(r: i32) -> &'static str {
     }
 }
 
+/// A `ConnectReject` for the request `rq` in progress: refused at once (the
+/// reply's envelope ID, no token) or later (this session's token). Anything
+/// else is left over from an earlier attempt on the same connection.
+fn reject_is_ours(
+    env_id: u64,
+    r: &sig::ConnectReject,
+    rq: u64,
+    ack: Option<&sig::ConnectAck>,
+) -> bool {
+    env_id == rq || ack.is_some_and(|a| a.session_token == r.session_token)
+}
+
 /// Outcome of a connect-by-ID signaling handshake.
 #[derive(Debug)]
 pub struct ConnectOutcome {
@@ -597,8 +677,16 @@ pub fn connect_to(
                     err.message
                 });
             }
-            Some(Body::ConnectReject(r)) => return Err(reject_reason(r.reason).into()),
-            Some(Body::CandidateUpdate(c)) => remote.extend(c.candidate),
+            Some(Body::ConnectReject(r)) if reject_is_ours(e.id, &r, rq, ack.as_ref()) => {
+                return Err(reject_reason(r.reason).into());
+            }
+            Some(Body::CandidateUpdate(c))
+                if ack
+                    .as_ref()
+                    .is_some_and(|a| a.session_token == c.session_token) =>
+            {
+                remote.extend(c.candidate);
+            }
             Some(Body::ConnectAnswer(a))
                 if ack.as_ref().map(|k| k.session_token.as_slice())
                     == Some(a.session_token.as_slice()) =>
@@ -691,6 +779,8 @@ mod tests {
         sent: Mutex<Vec<Envelope>>,
         key: Mutex<Option<ed25519_dalek::VerifyingKey>>,
         id: Mutex<u32>,
+        /// Answers Ping with Pong (false = a dead network: nothing comes back).
+        pongs: std::sync::atomic::AtomicBool,
     }
 
     impl Fake {
@@ -734,6 +824,34 @@ mod tests {
                                 ..Default::default()
                             })
                         },
+                    );
+                }
+                Some(Body::Ping(p)) if self.0.pongs.load(Ordering::Relaxed) => {
+                    self.0.push(e.id, Body::Pong(sig::Pong { t: p.t }));
+                }
+                // A late reject of an earlier attempt, then this one succeeds.
+                Some(Body::ConnectRequest(_)) => {
+                    let late = |token: Vec<u8>| {
+                        Body::ConnectReject(sig::ConnectReject {
+                            session_token: token,
+                            reason: connect_reject::Reason::Timeout as i32,
+                        })
+                    };
+                    self.0.push(0, late(vec![1; 16]));
+                    self.0.push(
+                        e.id,
+                        Body::ConnectAck(sig::ConnectAck {
+                            session_token: vec![2; 16],
+                            ..Default::default()
+                        }),
+                    );
+                    self.0.push(0, late(vec![1; 16]));
+                    self.0.push(
+                        0,
+                        Body::ConnectAnswer(sig::ConnectAnswer {
+                            session_token: vec![2; 16],
+                            candidates: vec![],
+                        }),
                     );
                 }
                 _ => {}
@@ -794,6 +912,67 @@ mod tests {
         fn save(&self) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    /// Logged in to a [`Fake`] server.
+    fn logged_in() -> (Arc<Fake>, Signal, DeviceId) {
+        let fake = Arc::new(Fake::default());
+        let key = SigningKey::from_bytes(&[5; 32]);
+        *fake.key.lock().unwrap() = Some(key.verifying_key());
+        let c = Client {
+            transport: Arc::new(FakeTransport(Arc::clone(&fake))),
+            hooks: Arc::new(H),
+        };
+        let id = DeviceId::from_payload(12_345_678).unwrap();
+        *fake.id.lock().unwrap() = id.get();
+        let mut ident = Id(key, Some(id));
+        let s = login_with(&c, "ws://127.0.0.1:1/ws", &mut ident, None).unwrap();
+        (fake, s, id)
+    }
+
+    /// A kept connection is checked before it is reused: answered = alive,
+    /// silent (network changed) or closed = dead.
+    #[test]
+    fn check_alive_needs_an_answer() {
+        let (fake, s, _) = logged_in();
+        fake.pongs.store(true, Ordering::Relaxed);
+        assert!(s.check_alive(Duration::from_secs(5)));
+        fake.pongs.store(false, Ordering::Relaxed);
+        assert!(!s.check_alive(Duration::from_millis(100)));
+        fake.pongs.store(true, Ordering::Relaxed);
+        assert!(s.check_alive(Duration::from_secs(5)), "answers again");
+        Conn(Arc::clone(&fake)).close();
+        assert!(!s.check_alive(Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn silence_limit_leaves_room_for_a_lost_heartbeat() {
+        let every = Duration::from_secs(25);
+        assert!(!is_silent(Duration::from_secs(26), every));
+        assert!(!is_silent(Duration::from_secs(51), every));
+        assert!(is_silent(Duration::from_secs(56), every));
+    }
+
+    /// The reject of an earlier attempt must not fail the current one.
+    #[test]
+    fn late_reject_of_an_earlier_attempt_is_ignored() {
+        let (_fake, s, _) = logged_in();
+        let target = DeviceId::from_payload(23_456_789).unwrap();
+        let out = connect_to(&s, target, vec![], vec![], Duration::from_secs(5)).unwrap();
+        assert_eq!(out.session_token, vec![2; 16]);
+        // Ours: the reply's own envelope ID, or this session's token.
+        let r = |t: Vec<u8>| sig::ConnectReject {
+            session_token: t,
+            reason: 0,
+        };
+        let ack = sig::ConnectAck {
+            session_token: vec![2; 16],
+            ..Default::default()
+        };
+        assert!(reject_is_ours(7, &r(vec![]), 7, None));
+        assert!(reject_is_ours(0, &r(vec![2; 16]), 7, Some(&ack)));
+        assert!(!reject_is_ours(0, &r(vec![1; 16]), 7, Some(&ack)));
+        assert!(!reject_is_ours(0, &r(vec![1; 16]), 7, None));
     }
 
     /// The login handshake over any transport: Hello with the hooks' facts,

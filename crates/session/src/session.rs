@@ -563,6 +563,9 @@ pub enum Command {
     ViewOnly(bool),
     /// Controller: show another host monitor.
     SelectMonitor(u32),
+    /// Controller: the local decoder needs a new keyframe (it dropped input
+    /// or was restarted). Rate-limited like requests after packet loss.
+    RequestKeyframe,
     /// Host: allow / block remote input for this session.
     AllowInput(bool),
     SpecialKey(i32),

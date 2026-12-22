@@ -29,7 +29,7 @@ Last verified: 2026-12-04 (in-flight cap: per-feedback collapse check, no expiry
 - ARQ (`arq.rs`): RTO = max(2 x own sRTT, 1.25 x session ping sRTT) x 2^tries, cap max(2 s, 2 x ping sRTT) <= 15 s (a stalled path is not refilled with retransmissions every 2 s).
 - Resume grace: `[network] resume_grace_secs = 180` (then the session ends).
 - Keyframe request interval: max(2 x sRTT + 0.5 s, 1 s).
-- Signaling: heartbeat 25 s, server idle close 65 s, resume TTL 60 s; client login backoff 1-2-4-8-16-30 s +-20 %, stop after 10 failures (`ui/conn.rs`: `BACKOFF_CAP` 30 s, `MAX_LOGIN_ATTEMPTS` 10, connect timeout 45 s, rate-limit default 60 s).
+- Signaling: heartbeat 25 s, server idle close 65 s, client closes a connection that brought nothing for 2 heartbeats + 5 s (`signal::is_silent`: network changed, PC slept), resume TTL 60 s; client login backoff 1-2-4-8-16-30 s +-20 %, stop after 10 failures (`ui/conn.rs`: `BACKOFF_CAP` 30 s, `MAX_LOGIN_ATTEMPTS` 10, connect timeout 45 s, rate-limit default 60 s).
 
 ## Congestion control (`cc.rs`)
 - Inputs: relative queueing delay (one-way delay above its 10 s minimum) + loss; constant high RTT never lowers the rate.

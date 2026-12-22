@@ -1575,6 +1575,44 @@ fn consent_view_only_blocks_remote_input() {
     stop.store(true, Ordering::Relaxed);
 }
 
+/// A viewer whose decoder lost its reference (phone app back from the
+/// background) asks for a keyframe: the host makes one although nothing was
+/// lost on the network, and the picture goes on from it.
+#[test]
+fn viewer_gets_a_keyframe_on_request() {
+    let p = pair(0, files(0));
+    let end = Instant::now() + Duration::from_secs(20);
+    let since_key = || {
+        let f = p.shc.frames.lock().unwrap();
+        f.iter().rev().take_while(|f| !f.key).count()
+    };
+    // The host answers a request with the keyframe it sent less than 500 ms
+    // ago, and the fake one makes a keyframe every 30 frames (1 s): ask in the
+    // second half of such a run.
+    loop {
+        assert!(
+            Instant::now() < end,
+            "the host was not asked for a keyframe"
+        );
+        while !(18..24).contains(&since_key()) {
+            assert!(Instant::now() < end, "no video");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let before = p.shh.keyreq.load(Ordering::Relaxed);
+        p.c.handle.send(Command::RequestKeyframe);
+        std::thread::sleep(Duration::from_millis(200));
+        if p.shh.keyreq.load(Ordering::Relaxed) > before {
+            break;
+        }
+    }
+    assert!(since_key() < 18, "the viewer got a new keyframe");
+    let shown = p.shc.frames.lock().unwrap().len();
+    while p.shc.frames.lock().unwrap().len() < shown + 5 {
+        assert!(Instant::now() < end, "video did not continue");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// L2: garbage handshake messages (anyone who saw the 4-byte conn id can
 /// send them) sprayed at both sides during setup do not break it.
 #[test]

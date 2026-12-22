@@ -147,13 +147,15 @@ impl LoginIdentity for MobileIdentity {
     }
 }
 
-struct MobileHooks;
+struct MobileHooks {
+    app_version: String,
+}
 
 impl Hooks for MobileHooks {
     fn client_ver(&self) -> String {
-        format!("android-{}", env!("CARGO_PKG_VERSION"))
+        format!("android-{}", self.app_version)
     }
-    // Stage 0: no hardware hint (unverified tier on the server) and no
+    // No hardware hint (unverified tier on the server) and no
     // relay-node measurements (the server picks by its own numbers).
 }
 
@@ -164,7 +166,8 @@ impl Hooks for MobileHooks {
 #[uniffi::export(with_foreign)]
 pub trait SessionListener: Send + Sync {
     /// `connecting` | `authenticating` | `waiting_consent` | `connected` |
-    /// `reconnecting` | `ended` | `error` | `first_frame` | `timing`.
+    /// `reconnecting` | `view_only` | `first_frame`; final: `ended` |
+    /// `host_key_changed` (the pinned key does not match).
     fn on_state(&self, state: String, detail: String);
     /// Once a second while active.
     fn on_stats(&self, path: String, rtt_ms: u32, kbps: u32, fps: u32, dropped: u32);
@@ -196,6 +199,9 @@ pub struct ScreenInfo {
     pub name: String,
 }
 
+/// How long a kept signaling connection may take to answer before it is replaced.
+const ALIVE_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Largest clipboard text taken from or given to the host.
 pub const CLIP_MAX_BYTES: u64 = 1024 * 1024;
 
@@ -224,11 +230,13 @@ fn now_ms(t: Instant) -> u64 {
 #[uniffi::export]
 impl Core {
     /// `server`: `wss://host/archdesk/ws`; `allow_insecure`: plain ws:// to
-    /// any host (debug builds, emulator -> 10.0.2.2).
+    /// any host (debug builds, emulator -> 10.0.2.2); `app_version`: the
+    /// APK's versionName, reported to the server.
     #[uniffi::constructor]
     pub fn new(
         server: String,
         allow_insecure: bool,
+        app_version: String,
         store: Arc<dyn IdentityStore>,
     ) -> Result<Arc<Core>, MobileError> {
         logcat::init();
@@ -238,7 +246,7 @@ impl Core {
             server,
             client: Client {
                 transport: Arc::new(transport::NetTransport { allow_insecure }),
-                hooks: Arc::new(MobileHooks),
+                hooks: Arc::new(MobileHooks { app_version }),
             },
             allow_insecure,
             ident: Mutex::new(ident),
@@ -261,7 +269,9 @@ impl Core {
             .collect()
     }
 
-    /// Registers (proof of work, once) and logs in; keeps the connection.
+    /// Registers (proof of work, once) and logs in; keeps the connection. A
+    /// kept one is checked first: after the background or a network change it
+    /// is often dead without TCP having noticed.
     pub fn login(&self) -> Result<LoginInfo, MobileError> {
         let mut sg = self.signal.lock().unwrap_or_else(|e| e.into_inner());
         let mut ident = self.lock_ident();
@@ -270,7 +280,7 @@ impl Core {
         let id = archdesk_signal::ensure_registered(&self.client, &self.server, &mut *ident)?;
         let registered_ms = if fresh { now_ms(t) } else { 0 };
         let t = Instant::now();
-        if sg.as_ref().is_none_or(|s| s.threads_running() < 2) {
+        if sg.as_ref().is_none_or(|s| !s.check_alive(ALIVE_TIMEOUT)) {
             *sg = None;
             *sg = Some(archdesk_signal::login_with(
                 &self.client,
@@ -291,6 +301,13 @@ impl Core {
             "online"
         );
         Ok(info)
+    }
+
+    /// Leaves the server (the ID stays); the next login or connect returns.
+    pub fn logout(&self) {
+        let old = self.signal.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // Waits for its threads, without the lock.
+        drop(old);
     }
 
     /// Connects to `id` as a controller (blocking: signaling + session
@@ -403,7 +420,7 @@ impl Core {
             on_event: Some(Arc::new(move |e: SessionEvent| match e {
                 SessionEvent::HostKeyLearned(k) => l2.on_host_key(k),
                 SessionEvent::HostKeyChanged { .. } => l2.on_state(
-                    "error".into(),
+                    "host_key_changed".into(),
                     "the remote PC presented a different key than before; session stopped".into(),
                 ),
                 SessionEvent::Transport(r) => {
@@ -693,6 +710,11 @@ impl RemoteSession {
             adaptive,
             scale,
         });
+    }
+
+    /// The decoder dropped input or was restarted: ask for a new keyframe.
+    pub fn request_keyframe(&self) {
+        self.handle.send(Command::RequestKeyframe);
     }
 
     /// Show another host monitor (`ScreenInfo.index`).
