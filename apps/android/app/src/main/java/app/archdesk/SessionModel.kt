@@ -568,7 +568,12 @@ class SessionModel(private val context: Context) : ViewModel() {
 
         override fun onCursor(x: UInt, y: UInt, visible: Boolean) = post {
             // The finger leads while it moves; the host's position wins afterwards.
-            if (SystemClock.uptimeMillis() - lastLocalMove > LOCAL_LEAD_MS) {
+            // A report that was sent before the host applied the last moves is
+            // still on its way for about one round trip (plus the host's 50 ms
+            // poll and the video-side queue): taking it would snap the cursor
+            // back to an old spot and then forward again.
+            val lead = (LOCAL_LEAD_MS + 2 * rttMs.coerceAtLeast(0)).coerceAtMost(MAX_LEAD_MS)
+            if (SystemClock.uptimeMillis() - lastLocalMove > lead) {
                 cursorX = x.toFloat() / 65535f
                 cursorY = y.toFloat() / 65535f
             }
@@ -617,7 +622,8 @@ class SessionModel(private val context: Context) : ViewModel() {
         private const val TAG = "ArchDesk"
         const val CAP_TEXT = "input.text.v1"
         private const val CODEC_H264 = 1u
-        private const val LOCAL_LEAD_MS = 250L
+        private const val LOCAL_LEAD_MS = 450L
+        private const val MAX_LEAD_MS = 1500L
         private const val TYPING_MS = 3000L
     }
 }

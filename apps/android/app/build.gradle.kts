@@ -29,8 +29,8 @@ android {
         applicationId = "app.archdesk"
         minSdk = 28
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.2.4"
+        versionCode = 6
+        versionName = "0.2.5"
     }
 
     // Release signing: only when the owner's keystore is configured locally;
