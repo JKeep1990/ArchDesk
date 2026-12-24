@@ -149,7 +149,7 @@ struct W {
     password: Arc<Mutex<String>>,
     notify: Notify,
     /// The running host session, if any.
-    host: Option<HostSlot>,
+    host: session_win::Slots<HostSlot>,
     trust: Arc<crate::session_win::ConfigTrust>,
     sessions: Vec<Handle>,
     /// Controller sessions: live quality changes from Settings go here.
@@ -177,7 +177,7 @@ fn run(
         opts,
         password,
         notify,
-        host: None,
+        host: session_win::Slots::default(),
         trust: crate::session_win::ConfigTrust::new(cfg_path),
         sessions: Vec::new(),
         controllers: Vec::new(),
@@ -514,7 +514,8 @@ impl W {
                 let Ok(from) = DeviceId::from_u32(r.from_id) else {
                     return;
                 };
-                let slot = self.host.as_ref();
+                self.host.settle(|h| h.link.ended());
+                let slot = self.host.now.as_ref();
                 let ep = if slot.is_some_and(|h| h.link.busy_for(h.peer == from)) {
                     None
                 } else {
@@ -534,10 +535,7 @@ impl W {
                 // The silent session of the same PC is closed once the new one
                 // is accepted: a failed login must not cost it its place.
                 let replaced = Arc::new(Mutex::new(
-                    self.host
-                        .take()
-                        .filter(|old| !old.link.ended())
-                        .map(|old| old.handle),
+                    self.host.now.as_ref().map(|old| old.handle.clone()),
                 ));
                 let link = Arc::new(session_win::Link::default());
                 let l2 = Arc::clone(&link);
@@ -572,7 +570,7 @@ impl W {
                 );
                 self.by_token
                     .push((host_token, h.clone(), archdesk_proto::relay::SIDE_HOST));
-                self.host = Some(HostSlot {
+                self.host.begin(HostSlot {
                     peer: from,
                     handle: h.clone(),
                     link,

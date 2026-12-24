@@ -237,6 +237,40 @@ impl Link {
     }
 }
 
+/// The host's session, and the silent one of the same device it is about to
+/// replace. That one stays known (it can be ended, its access revoked) until
+/// the new one is accepted, and takes its place back when the login fails.
+pub(crate) struct Slots<T> {
+    pub(crate) now: Option<T>,
+    pub(crate) before: Option<T>,
+}
+
+impl<T> Default for Slots<T> {
+    fn default() -> Self {
+        Slots {
+            now: None,
+            before: None,
+        }
+    }
+}
+
+impl<T> Slots<T> {
+    /// A new session starts.
+    pub(crate) fn begin(&mut self, new: T) {
+        self.before = self.now.replace(new);
+    }
+    /// Drops the sessions that are `over`.
+    pub(crate) fn settle(&mut self, over: impl Fn(&T) -> bool) {
+        self.before.take_if(|t| over(t));
+        if self.now.as_ref().is_some_and(over) {
+            self.now = self.before.take();
+        }
+    }
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
+        self.now.iter().chain(&self.before)
+    }
+}
+
 // ------------------------------------------------------------- host media
 
 pub(crate) type Rect = (i32, i32, i32, i32);
@@ -1184,6 +1218,23 @@ mod text_input_tests {
         for trusted in [false, true] {
             assert_eq!(state("deny", " Deny ", trusted), (0, false, false));
         }
+    }
+
+    /// Only the same device replaces a session, and only a silent one.
+    #[test]
+    fn a_failed_login_gives_the_silent_session_its_place_back() {
+        let mut s = Slots::default();
+        s.begin(1);
+        s.begin(2);
+        assert_eq!(s.iter().copied().collect::<Vec<_>>(), [2, 1]);
+        s.settle(|t| *t == 2); // wrong password
+        assert_eq!((s.now, s.before), (Some(1), None));
+        s.begin(3);
+        s.settle(|t| *t == 1); // accepted: the old one was closed
+        assert_eq!((s.now, s.before), (Some(3), None));
+        s.begin(4);
+        s.settle(|_| true);
+        assert_eq!((s.now, s.before), (None, None));
     }
 
     /// Only the same device replaces a session, and only a silent one.

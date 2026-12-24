@@ -145,6 +145,13 @@ struct BusState {
     attached: bool,
 }
 
+/// What a session wants from the helper.
+struct BusSetup {
+    open: OpenParams,
+    indicator: ToHelper,
+    clip: Option<ToHelper>,
+}
+
 /// Connection to the current helper; persists across helper restarts.
 pub struct HelperBus {
     out: Mutex<Option<File>>,
@@ -160,6 +167,8 @@ pub struct HelperBus {
     /// Generation of the session the bus works for: a replaced one that is
     /// still closing must not take frames or switch the sound off.
     owner: AtomicU64,
+    /// Held while the bus goes from one session to another.
+    switch: Mutex<()>,
     /// Speaker PCM from the helper (48 kHz stereo) while the session wants sound.
     audio_tx: Mutex<Sender<Vec<i16>>>,
     audio_rx: Mutex<Receiver<Vec<i16>>>,
@@ -189,6 +198,7 @@ impl HelperBus {
             frames_rx: Mutex::new(rx),
             frame_wanted: AtomicBool::new(false),
             owner: AtomicU64::new(0),
+            switch: Mutex::new(()),
         })
     }
 
@@ -289,6 +299,30 @@ impl HelperBus {
         // The session wants sound: the new helper (other console session) captures it.
         if self.audio_want.load(Ordering::Relaxed) {
             self.send(&ToHelper::Audio(true));
+        }
+    }
+
+    /// The session `generation` was accepted: from now on the bus works for it.
+    /// Until then a silent session of the same device keeps the bus.
+    fn take_over(&self, generation: u64, setup: BusSetup) {
+        let _g = lock(&self.switch);
+        // Keys the replaced controller held down.
+        self.send(&ToHelper::ReleaseAll);
+        self.reset();
+        self.owner.store(generation, Ordering::Relaxed);
+        *lock(&self.open) = Some(setup.open);
+        *lock(&self.indicator) = Some(setup.indicator);
+        *lock(&self.clip) = setup.clip;
+        if self.attached() {
+            self.replay();
+        }
+    }
+
+    /// The session `generation` ended.
+    fn release(&self, generation: u64) {
+        let _g = lock(&self.switch);
+        if self.owner.load(Ordering::Relaxed) == generation {
+            self.reset();
         }
     }
 
@@ -545,17 +579,33 @@ impl HostMedia for ProxyMedia {
 /// HostInput over the helper bus; Ctrl+Alt+Del is done by the service (SendSAS).
 struct ProxyInput {
     bus: Arc<HelperBus>,
+    generation: u64,
     sas: bool,
+}
+
+impl ProxyInput {
+    /// Only the session the bus works for controls this PC.
+    fn send(&self, m: &ToHelper) {
+        if self.mine() {
+            self.bus.send(m);
+        }
+    }
+    fn mine(&self) -> bool {
+        self.bus.owner.load(Ordering::Relaxed) == self.generation
+    }
 }
 
 impl HostInput for ProxyInput {
     fn mouse(&mut self, m: &peer::MouseEvent) {
-        self.bus.send(&ToHelper::Mouse(*m));
+        self.send(&ToHelper::Mouse(*m));
     }
     fn key(&mut self, k: &peer::KeyEvent) {
-        self.bus.send(&ToHelper::KeyEvent(*k));
+        self.send(&ToHelper::KeyEvent(*k));
     }
     fn special(&mut self, key: i32) {
+        if !self.mine() {
+            return;
+        }
         if key == peer::special_key::Key::CtrlAltDel as i32 {
             if !self.sas {
                 self.bus.note(
@@ -570,15 +620,18 @@ impl HostInput for ProxyInput {
             }
             return;
         }
-        self.bus.send(&ToHelper::Special(key));
+        self.send(&ToHelper::Special(key));
     }
     fn text(&mut self, text: &str) {
-        self.bus.send(&ToHelper::Text(text.to_string()));
+        self.send(&ToHelper::Text(text.to_string()));
     }
     fn release_all(&mut self) {
-        self.bus.send(&ToHelper::ReleaseAll);
+        self.send(&ToHelper::ReleaseAll);
     }
     fn cursor(&mut self) -> Option<peer::CursorPos> {
+        if !self.mine() {
+            return None;
+        }
         lock(&self.bus.st).cursor.take()
     }
 }
@@ -819,7 +872,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
     let mut helper: Option<svc::HelperProc> = None;
     let mut helper_gen = 0u64;
     let mut session_gen = 0u64;
-    let mut active: Option<Active> = None;
+    let mut slots: crate::session_win::Slots<Active> = Default::default();
     let mut signal: Option<Signal> = None;
     let mut failures = 0u32;
     let mut next_try = Instant::now();
@@ -878,8 +931,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                 Ok(Some(e)) => {
                     // 1.9: the relay node of the running session moved.
                     if let Some(Body::RelayAllocated(m)) = &e.body
-                        && let Some(a) = active.as_ref()
-                        && a.session_token == m.session_token
+                        && let Some(a) = slots.iter().find(|a| a.session_token == m.session_token)
                         && let Some(rp) = crate::session_win::relay_params(
                             &cfg.server.effective_url(),
                             m.relay.as_ref(),
@@ -901,7 +953,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                             &cfg,
                             &cfg_path,
                             me,
-                            &mut active,
+                            &mut slots,
                             &mut session_gen,
                             &audit,
                             &bus,
@@ -962,12 +1014,10 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                         rdp_check(&cfg, &bus);
                     }
                 }
-                Ev::Want(g, _) if g != session_gen => {}
+                // Not (or no longer) the session the bus works for.
+                Ev::Want(g, _) if g != bus.owner.load(Ordering::Relaxed) => {}
                 Ev::Want(_, w) => {
                     outs.extend(sup.step(SupIn::Console(svc::console_session()), now));
-                    if w && bus.attached() {
-                        bus.replay();
-                    }
                     outs.extend(sup.step(SupIn::Want(w), now));
                     if w {
                         rdp_check(&cfg, &bus);
@@ -982,7 +1032,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                 }
                 Ev::HelperGone(_) => {}
                 Ev::Disconnect => {
-                    if let Some(a) = &active {
+                    for a in slots.iter() {
                         audit.write(&AuditEntry::new(
                             a.peer.get(),
                             "ended",
@@ -993,17 +1043,17 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                     }
                 }
                 Ev::ChatOut(text) => {
-                    if let Some(a) = &active {
+                    if let Some(a) = &slots.now {
                         a.handle.send(Command::Chat(text));
                     }
                 }
                 Ev::ChatTyping => {
-                    if let Some(a) = &active {
+                    if let Some(a) = &slots.now {
                         a.handle.send(Command::ChatTyping);
                     }
                 }
                 Ev::ClipLocal(s) => {
-                    if let Some(a) = &active {
+                    if let Some(a) = &slots.now {
                         a.handle
                             .send(Command::Files(archdesk_session::xfer::FilesCmd::ClipLocal(
                                 s,
@@ -1011,7 +1061,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                     }
                 }
                 Ev::ClipPaste { req, seq, kind } => {
-                    let Some(a) = &active else {
+                    let Some(a) = &slots.now else {
                         bus.send(&ToHelper::ClipData { req, data: None });
                         continue;
                     };
@@ -1046,11 +1096,9 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                             });
                 }
                 Ev::SessionEnded(g) => {
-                    if active.as_ref().is_some_and(|a| a.generation == g) {
-                        active = None;
-                        bus.reset();
-                        status_dirty = true;
-                    }
+                    slots.settle(|a| a.generation == g);
+                    bus.release(g);
+                    status_dirty = true;
                 }
             }
         }
@@ -1142,7 +1190,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
         if last_check.elapsed() >= Duration::from_secs(2) {
             last_check = Instant::now();
             // Read before the config: a key pinned meanwhile is then in it.
-            let grant = active.as_ref().map(|a| *lock(&a.grant));
+            let grants: Vec<Grant> = slots.iter().map(|a| *lock(&a.grant)).collect();
             let t = mtime(&cfg_path);
             if t != cfg_time {
                 cfg_time = t;
@@ -1150,9 +1198,10 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                 *lock(&lockout) = Lockout::load(&lockout_path);
                 tracing::info!("service config reloaded");
             }
-            if let (Some(a), Some(g)) = (&active, grant)
-                && !still_allowed(&cfg, a.peer.get(), g)
-            {
+            for (a, g) in slots.iter().zip(grants) {
+                if still_allowed(&cfg, a.peer.get(), g) {
+                    continue;
+                }
                 audit.write(&AuditEntry::new(
                     a.peer.get(),
                     "ended",
@@ -1176,7 +1225,7 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
             write_status(
                 ident.as_ref().and_then(|i| i.device_id),
                 signal.is_some(),
-                active.as_ref().map(|a| a.peer),
+                slots.now.as_ref().map(|a| a.peer),
                 &last_note,
                 &agent_desc,
             );
@@ -1184,8 +1233,10 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
     }
 
     // Stop.
-    if let Some(a) = active.take() {
+    for a in slots.iter() {
         a.handle.send(Command::Close);
+    }
+    if slots.now.is_some() {
         std::thread::sleep(Duration::from_millis(300));
     }
     bus.detach();
@@ -1231,7 +1282,7 @@ fn on_incoming(
     cfg: &ClientConfig,
     cfg_path: &Path,
     ident: Option<&Identity>,
-    active: &mut Option<Active>,
+    slots: &mut crate::session_win::Slots<Active>,
     session_gen: &mut u64,
     audit: &unattended::Audit,
     bus: &Arc<HelperBus>,
@@ -1252,7 +1303,9 @@ fn on_incoming(
             connect_reject::Reason::Declined,
         );
     };
-    if active
+    slots.settle(|a| a.link.ended());
+    if slots
+        .now
         .as_ref()
         .is_some_and(|a| a.link.busy_for(a.peer.get() == peer))
     {
@@ -1289,12 +1342,7 @@ fn on_incoming(
     };
     // Closed once the new session is accepted (key and password proven): a
     // failed login must not cost the silent session its place.
-    let replaced = Arc::new(Mutex::new(
-        active
-            .take()
-            .filter(|old| !old.link.ended())
-            .map(|old| old.handle),
-    ));
+    let replaced = Arc::new(Mutex::new(slots.now.as_ref().map(|old| old.handle.clone())));
     *session_gen += 1;
     let generation = *session_gen;
     let opts = SessionOpts::from_config(cfg);
@@ -1310,18 +1358,21 @@ fn on_incoming(
         kbps: opts.kbps,
         max_height: opts.max_height.unwrap_or(0),
     };
-    bus.reset();
-    bus.owner.store(generation, Ordering::Relaxed);
-    *lock(&bus.open) = Some(open);
-    *lock(&bus.indicator) = Some(ToHelper::Indicator {
+    let indicator = ToHelper::Indicator {
         peer: from.to_string(),
         notify: cfg.unattended.notify_user,
         curtain: cfg.unattended.privacy_curtain,
-    });
+    };
     let clip_max = u64::from(cfg.files.clipboard_max_mb.max(1)) << 20;
-    *lock(&bus.clip) = clip_allowed(cfg).then_some(ToHelper::ClipStart {
+    let clip = clip_allowed(cfg).then_some(ToHelper::ClipStart {
         max_bytes: clip_max,
     });
+    let setup = Mutex::new(Some(BusSetup {
+        open,
+        indicator,
+        clip,
+    }));
+    let b2 = Arc::clone(bus);
     let grant = Arc::new(Mutex::new(Grant::Pending));
     let trust = Arc::new(ServiceTrust {
         inner: Arc::clone(config_trust),
@@ -1342,6 +1393,10 @@ fn on_incoming(
         l2.on_status(&st);
         match &st {
             Status::AutoAccepted => {
+                // Before the session starts video, sound and input.
+                if let Some(s) = lock(&setup).take() {
+                    b2.take_over(generation, s);
+                }
                 a2.write(&AuditEntry::new(
                     peer,
                     "accepted",
@@ -1456,12 +1511,13 @@ fn on_incoming(
             media,
             input: Box::new(ProxyInput {
                 bus: Arc::clone(bus),
+                generation,
                 sas: cfg.unattended.allow_sas,
             }),
             consent: Box::new(|_, _| ConsentAnswer::default()),
         },
     );
-    *active = Some(Active {
+    slots.begin(Active {
         handle,
         peer: from,
         generation,
@@ -1530,6 +1586,49 @@ mod tests {
         assert!(at(|m| matches!(m, ToHelper::Want)).expect("a picture asked for") > opened);
         assert!(at(|m| matches!(m, ToHelper::Audio(false))).expect("quiet") < opened);
         assert!(at(|m| matches!(m, ToHelper::Bitrate(_))).is_none());
+    }
+
+    /// The silent session keeps the bus while the same device logs in again,
+    /// and only the session that has it controls the PC.
+    #[test]
+    fn the_bus_changes_hands_when_the_new_session_is_accepted() {
+        let bus = HelperBus::new();
+        let setup = || BusSetup {
+            open: OpenParams {
+                codec: 0,
+                encoder: 0,
+                fps: 30,
+                kbps: 4000,
+                max_height: 0,
+            },
+            indicator: ToHelper::Indicator {
+                peer: "1".into(),
+                notify: false,
+                curtain: false,
+            },
+            clip: None,
+        };
+        let input = |generation| ProxyInput {
+            bus: Arc::clone(&bus),
+            generation,
+            sas: false,
+        };
+        let cursor = || lock(&bus.st).cursor = Some(peer::CursorPos::default());
+        bus.take_over(1, setup());
+        let (mut old, mut new) = (input(1), input(2));
+        // The new login (generation 2) failed: nothing changed.
+        bus.release(2);
+        assert!(lock(&bus.open).is_some());
+        cursor();
+        assert!(new.cursor().is_none() && old.cursor().is_some());
+        // It was accepted: the end of the old one takes nothing away.
+        bus.take_over(2, setup());
+        bus.release(1);
+        assert!(lock(&bus.open).is_some());
+        cursor();
+        assert!(old.cursor().is_none() && new.cursor().is_some());
+        bus.release(2);
+        assert!(lock(&bus.open).is_none());
     }
 
     const PW: &str = "Permanent-Pass-1";
