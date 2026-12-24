@@ -49,6 +49,45 @@ pub fn demo_name(en: &'static str) -> &'static str {
     }
 }
 
+/// Why a session ended, in the current language: the session engine reports
+/// English text. An unknown reason is shown as it came.
+pub fn end_reason(why: &str) -> String {
+    match lang() {
+        Lang::En => why.to_owned(),
+        Lang::Ru => reason_ru(why),
+    }
+}
+
+fn reason_ru(why: &str) -> String {
+    let w = why.to_ascii_lowercase();
+    let has = |k: &str| w.contains(k);
+    let ru = if w == "closed" {
+        "закрыт"
+    } else if has("closed by the remote side") {
+        "его закрыли на том ПК"
+    } else if has("connection lost") {
+        "связь потеряна"
+    } else if has("no network path") {
+        "нет пути до того ПК (ни напрямую, ни через сервер)"
+    } else if has("too many wrong passwords") {
+        "слишком много неверных паролей"
+    } else if has("wrong password") {
+        "неверный пароль"
+    } else if has("declined") {
+        "запрос отклонили"
+    } else if has("did not answer") || has("timed out") {
+        "нет ответа"
+    } else if has("busy") {
+        "тот ПК занят другим сеансом"
+    } else {
+        return match why.strip_prefix("screen capture failed: ") {
+            Some(e) => format!("не удалось захватить экран: {e}"),
+            None => why.to_owned(),
+        };
+    };
+    ru.to_owned()
+}
+
 /// Translated text of `s` in the current language.
 pub fn tr(s: S) -> &'static str {
     s.text(lang())
@@ -406,6 +445,7 @@ strings! {
     FmPaused => "paused", "пауза";
     FmDone => "done", "готово";
     FmConfirmDelete => "Delete {0} item(s)? Folders are deleted with their contents.", "Удалить {0} элемент(ов)? Папки удаляются вместе с содержимым.";
+    FmConfirmRecycle => "Move {0} item(s) to the Recycle Bin?", "Переместить {0} элемент(ов) в корзину?";
     TrayChat => "Chat…", "Чат…";
     TrayAllowClipboardRich => "Allow clipboard images and files", "Разрешить изображения и файлы в буфере";
     TrayAllowFiles => "Allow file transfer", "Разрешить передачу файлов";
@@ -476,6 +516,11 @@ strings! {
     OvAuth => "Checking the password…", "Проверка пароля…";
     OvConsent => "Waiting for the remote user to accept…", "Ожидание согласия удалённого пользователя…";
     OvWaitImage => "Waiting for the remote screen…", "Ожидание изображения удалённого экрана…";
+    OvBlank => "The remote screen is black", "Удалённый экран чёрный";
+    OvSecure => "The remote PC shows the lock screen or a permission prompt", "На удалённом ПК экран блокировки или запрос разрешения";
+    OvNoCapture => "The remote PC cannot capture its screen", "Удалённый ПК не может передать свой экран";
+    OvNoImage => "No image from the remote PC", "Нет изображения с удалённого ПК";
+    OvCaptureBy => "(capture: {0})", "(захват: {0})";
     OvEndedTitle => "Session ended", "Сеанс завершён";
     OvCloseHint => "You can close this window.", "Окно можно закрыть.";
     ConsentWants => "wants to view and control this PC", "хочет видеть этот ПК и управлять им";
@@ -930,6 +975,20 @@ mod tests {
             S::Connecting.text(Lang::En).replace("{0}", "x"),
             "Connecting to x…"
         );
+    }
+
+    #[test]
+    fn end_reasons_are_translated_or_shown_as_they_are() {
+        assert_eq!(
+            reason_ru("closed by the remote side"),
+            "его закрыли на том ПК"
+        );
+        assert_eq!(reason_ru("closed"), "закрыт");
+        assert_eq!(
+            reason_ru("screen capture failed: x"),
+            "не удалось захватить экран: x"
+        );
+        assert_eq!(reason_ru("something new"), "something new");
     }
 
     #[test]

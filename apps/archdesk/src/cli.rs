@@ -922,6 +922,12 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     archdesk_media_win::win::bench::LEAN_POOL
         .store(cfg.media.memory_saver, std::sync::atomic::Ordering::Relaxed);
     #[cfg(windows)]
+    if matches!(p.command, Command::Ui | Command::TrayAgent) {
+        let _ = std::thread::Builder::new()
+            .name("clean-temp".into())
+            .spawn(crate::clipboard_win::clean_temp);
+    }
+    #[cfg(windows)]
     if let Some(k) = p.crash_test.as_deref() {
         crate::crash::self_test(k);
     }

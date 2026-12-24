@@ -24,7 +24,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{NIM_ADD, NIM_DELETE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use crate::helper_ipc::{FromHelper, ToHelper, read_msg, send_from_helper};
+use crate::helper_ipc::{FromHelper, OpenParams, ToHelper, read_msg, send_from_helper};
 use crate::session_win::{Rect, WinHostMedia, WinInput};
 use crate::strings::{S, tr, trf};
 use crate::ui::wide;
@@ -367,69 +367,89 @@ fn post(msg: u32) {
     }
 }
 
+/// Starts capture and encoder; the reason goes to the controller otherwise.
+fn open_media(p: &OpenParams, rect: &Arc<Mutex<Option<Rect>>>, out: &Out) -> Option<WinHostMedia> {
+    use archdesk_media_win::win::bench::Codec;
+    use archdesk_media_win::win::encoder::EncoderPref;
+    let codec = if p.codec == 1 {
+        Codec::Tile
+    } else {
+        Codec::H264
+    };
+    let enc = match p.encoder {
+        1 => EncoderPref::Hardware,
+        2 => EncoderPref::Software,
+        _ => EncoderPref::Auto,
+    };
+    let mh = (p.max_height > 0).then_some(p.max_height);
+    match HostVideo::open(0, codec, enc, p.fps.max(1), p.kbps.max(100), mh) {
+        Ok(v) => {
+            tracing::info!(
+                encoder = v.encoder_name(),
+                backend = v.backend(),
+                "helper capture started"
+            );
+            if let Ok(mut r) = rect.lock() {
+                *r = Some(v.desktop_rect());
+            }
+            let mut m = WinHostMedia(v, Arc::clone(rect));
+            m.request_key();
+            Some(m)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "helper capture failed");
+            let _ = send(
+                out,
+                &FromHelper::Capture(peer::CaptureState {
+                    state: peer::capture_state::State::Unavailable as i32,
+                    message: format!("capture failed in the helper: {e}"),
+                    backend: String::new(),
+                }),
+            );
+            None
+        }
+    }
+}
+
+/// A failed capture is opened again this often.
+const REOPEN_EVERY: Duration = Duration::from_secs(2);
+/// Without a [`ToHelper::Want`]: cursor and capture state are polled this often.
+const IDLE_POLL: Duration = Duration::from_millis(20);
+
 fn media_loop(rx: Receiver<ToHelper>, out: Out, rect: Arc<Mutex<Option<Rect>>>) {
+    use std::sync::mpsc::RecvTimeoutError;
     // Attach before any COM/D3D object exists on this thread.
     capture::attach_input_desktop();
     let mut media: Option<WinHostMedia> = None;
+    let mut params: Option<OpenParams> = None;
+    let mut want = false;
     let mut cursor = WinInput::new(Arc::clone(&rect));
     let mut last_cursor = Instant::now();
     let send_config = |m: &WinHostMedia, out: &Out| {
         send(out, &FromHelper::Config(m.config())) && send(out, &FromHelper::Screens(m.screens()))
     };
     loop {
-        let cmds: Vec<ToHelper> = if media.is_none() {
-            match rx.recv() {
-                Ok(c) => vec![c],
-                Err(_) => return,
-            }
-        } else {
-            rx.try_iter().collect()
+        // With a picture to make: only what is queued already; else wait.
+        let wait = match (&media, &params) {
+            (Some(_), _) if want => Duration::ZERO,
+            (Some(_), _) => IDLE_POLL,
+            (None, Some(_)) => REOPEN_EVERY,
+            (None, None) => Duration::from_secs(3600),
         };
+        let first = match rx.recv_timeout(wait) {
+            Ok(c) => Some(c),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let mut open = first.is_none() && media.is_none();
+        let cmds: Vec<ToHelper> = first.into_iter().chain(rx.try_iter()).collect();
         for c in cmds {
             match (c, media.as_mut()) {
+                (ToHelper::Want, _) => want = true,
                 (ToHelper::Open(p), _) => {
-                    use archdesk_media_win::win::bench::Codec;
-                    use archdesk_media_win::win::encoder::EncoderPref;
-                    let codec = if p.codec == 1 {
-                        Codec::Tile
-                    } else {
-                        Codec::H264
-                    };
-                    let enc = match p.encoder {
-                        1 => EncoderPref::Hardware,
-                        2 => EncoderPref::Software,
-                        _ => EncoderPref::Auto,
-                    };
-                    let mh = (p.max_height > 0).then_some(p.max_height);
-                    match HostVideo::open(0, codec, enc, p.fps.max(1), p.kbps.max(100), mh) {
-                        Ok(v) => {
-                            tracing::info!(
-                                encoder = v.encoder_name(),
-                                backend = v.backend(),
-                                "helper capture started"
-                            );
-                            if let Ok(mut r) = rect.lock() {
-                                *r = Some(v.desktop_rect());
-                            }
-                            let mut m = WinHostMedia(v, Arc::clone(&rect));
-                            m.request_key();
-                            if !send_config(&m, &out) {
-                                return;
-                            }
-                            media = Some(m);
-                        }
-                        Err(e) => {
-                            let _ = send(
-                                &out,
-                                &FromHelper::Capture(peer::CaptureState {
-                                    state: peer::capture_state::State::Unavailable as i32,
-                                    message: format!("capture failed in the helper: {e}"),
-                                    backend: String::new(),
-                                }),
-                            );
-                            std::thread::sleep(Duration::from_secs(1));
-                        }
-                    }
+                    params = Some(p);
+                    media = None;
+                    open = true;
                 }
                 (ToHelper::Bitrate(k), Some(m)) => m.set_bitrate(k),
                 (ToHelper::Fps(f), Some(m)) => m.set_fps(f),
@@ -450,30 +470,46 @@ fn media_loop(rx: Receiver<ToHelper>, out: Out, rect: Arc<Mutex<Option<Rect>>>) 
                 _ => {}
             }
         }
+        if open && let Some(p) = &params {
+            media = open_media(p, &rect, &out);
+            if let Some(m) = &media
+                && !send_config(m, &out)
+            {
+                return;
+            }
+        }
         let Some(m) = media.as_mut() else { continue };
+        if want {
+            match m.next(Duration::from_millis(30)) {
+                Ok(v) => {
+                    want = v.is_empty();
+                    for f in v {
+                        if !send(
+                            &out,
+                            &FromHelper::Video {
+                                key: f.key,
+                                data: f.data,
+                            },
+                        ) {
+                            return;
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "helper capture error");
+                    media = None; // opened again in a moment
+                    continue;
+                }
+            }
+        }
+        // The display changed: the new size goes out before the next frame.
+        if m.take_reconfigured() && !send_config(m, &out) {
+            return;
+        }
         if let Some(s) = m.capture_state()
             && !send(&out, &FromHelper::Capture(s))
         {
             return;
-        }
-        match m.next(Duration::from_millis(30)) {
-            Ok(v) => {
-                for f in v {
-                    if !send(
-                        &out,
-                        &FromHelper::Video {
-                            key: f.key,
-                            data: f.data,
-                        },
-                    ) {
-                        return;
-                    }
-                }
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "helper capture error");
-                std::thread::sleep(Duration::from_millis(200));
-            }
         }
         if last_cursor.elapsed() >= Duration::from_millis(50) {
             last_cursor = Instant::now();

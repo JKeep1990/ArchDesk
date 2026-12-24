@@ -88,6 +88,10 @@ fn main() -> ExitCode {
         windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(
             windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32,
         );
+        // An empty card reader is an error result, not a system dialog.
+        windows_sys::Win32::System::Diagnostics::Debug::SetErrorMode(
+            windows_sys::Win32::System::Diagnostics::Debug::SEM_FAILCRITICALERRORS,
+        );
     }
     // Every mode: keep the MTA (and loaded WinRT servers) alive so cached
     // WinRT factories never dangle (share picker crash, 2026-11-28).

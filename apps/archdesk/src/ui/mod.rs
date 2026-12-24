@@ -410,7 +410,15 @@ fn create_main(paths: Paths, cfg: ClientConfig) -> HWND {
     }
     MAIN.set(hwnd);
     MAIN_ANY.store(hwnd as isize, std::sync::atomic::Ordering::Relaxed);
-    let mut book = AddressBook::load(&paths.book).unwrap_or_default();
+    let mut book = AddressBook::load(&paths.book).unwrap_or_else(|e| {
+        // The next save would replace it: keep what is there.
+        let bad = paths
+            .book
+            .with_extension(format!("bad-{}", archdesk_config::now_ms()));
+        let kept = std::fs::copy(&paths.book, &bad).is_ok();
+        tracing::error!(error = %e, copy = %bad.display(), kept, "address book not readable");
+        AddressBook::default()
+    });
     migrate_favorites(&mut book, &paths);
     let notes = Arc::new(Mutex::new(VecDeque::new()));
     let q = Arc::clone(&notes);

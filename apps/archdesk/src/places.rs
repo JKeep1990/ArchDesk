@@ -49,6 +49,26 @@ where
     }
 }
 
+/// Explorer with the file `p` selected. It reads its command line itself:
+/// the quotes go around the path only (the usual escaping opens another folder).
+pub fn show_in_explorer(p: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    let Some(exe) = explorer_exe() else {
+        tracing::error!("explorer not started: Windows folder (FOLDERID_Windows) not resolved");
+        return;
+    };
+    let r = std::process::Command::new(&exe)
+        .raw_arg(select_arg(p))
+        .spawn();
+    if let Err(e) = r {
+        tracing::error!(error = %e, exe = %exe.display(), "explorer not started");
+    }
+}
+
+fn select_arg(p: &std::path::Path) -> String {
+    format!("/select,\"{}\"", p.display())
+}
+
 /// `<Windows folder>\explorer.exe`, or None if the folder is not resolved.
 fn explorer_exe() -> Option<PathBuf> {
     known(&FOLDERID_Windows, std::ptr::null_mut())
@@ -93,17 +113,46 @@ pub fn known_places(token: HANDLE) -> Vec<FsEntry> {
     out
 }
 
-/// (label, `GetDriveType`, total, free) of a drive root such as `C:\`.
+/// `GetDriveType` of a network drive.
+const DRIVE_REMOTE: u32 = 4;
+
+/// How long the details of a network drive are waited for: one whose server
+/// is gone answers only after many seconds.
+const NET_DRIVE_WAIT: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// (label, `GetDriveType`, total, free) of a drive root such as `C:\`; `None`:
+/// no such drive, or no medium in it. A network drive that does not answer in
+/// [`NET_DRIVE_WAIT`] is still listed, without details.
 pub fn drive_info(root: &str) -> Option<(String, u32, u64, u64)> {
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW,
-    };
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
     let w = crate::ui::wide(root);
-    // SAFETY: valid string.
+    // SAFETY: valid string; asks for the kind only, not for the medium.
     let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
     if kind <= 1 {
         return None;
     }
+    let (label, total, free) = if kind == DRIVE_REMOTE {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let r = root.to_owned();
+        let _ = std::thread::Builder::new()
+            .name("net-drive".into())
+            .spawn(move || {
+                let _ = tx.send(volume(&r));
+            });
+        rx.recv_timeout(NET_DRIVE_WAIT).unwrap_or_default()
+    } else {
+        if !std::path::Path::new(root).exists() {
+            return None;
+        }
+        volume(root)
+    };
+    Some((label, kind, total, free))
+}
+
+/// (label, total, free) of a volume; empty values when it does not answer.
+fn volume(root: &str) -> (String, u64, u64) {
+    use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW};
+    let w = crate::ui::wide(root);
     let mut label = [0u16; 128];
     // SAFETY: valid buffers; optional outputs are null.
     let ok = unsafe {
@@ -127,12 +176,40 @@ pub fn drive_info(root: &str) -> Option<(String, u32, u64, u64)> {
     let (mut free, mut total, mut tfree) = (0u64, 0u64, 0u64);
     // SAFETY: valid string and out-params.
     unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, &mut total, &mut tfree) };
-    Some((label, kind, total, free))
+    (label, total, free)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_gets_the_path_in_plain_quotes() {
+        assert_eq!(
+            select_arg(std::path::Path::new(r"C:\My Pictures\a b.png")),
+            r#"/select,"C:\My Pictures\a b.png""#
+        );
+    }
+
+    #[test]
+    fn drive_details_of_real_and_missing_drives() {
+        let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let (_, kind, total, free) = drive_info(&format!("{sys}\\")).expect("system drive");
+        assert!(kind > 1 && total > 0 && free <= total);
+        let missing = (b'A'..=b'Z')
+            .map(|c| format!("{}:\\", c as char))
+            .find(|d| {
+                // SAFETY: plain query with a valid string.
+                unsafe {
+                    windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(
+                        crate::ui::wide(d).as_ptr(),
+                    ) == 1
+                }
+            });
+        if let Some(d) = missing {
+            assert_eq!(drive_info(&d), None);
+        }
+    }
 
     #[test]
     fn explorer_is_the_full_path_in_the_windows_folder() {

@@ -286,10 +286,11 @@ impl MainModel {
                     k => format!("{}.", k.texts(None).0),
                 };
                 Some(match self.net_retry {
+                    // A long pause offers "Retry" as well.
                     Some(t) => (
                         trf(S::BannerRetrying, &[&head, &secs_until(now, t).to_string()]),
                         true,
-                        false,
+                        secs_until(now, t) > 60,
                     ),
                     None => (trf(S::BannerGaveUp, &[&head]), true, true),
                 })
@@ -358,6 +359,19 @@ pub struct Runtime {
     pub notes: Arc<Mutex<VecDeque<Note>>>,
     pub host_pw: Arc<Mutex<String>>,
     pub my_id: Option<DeviceId>,
+}
+
+impl Runtime {
+    /// Changes a setting in the file as it is now (others write it too: a
+    /// device allowed in a session, the call window) and in this copy.
+    fn edit_cfg(
+        &mut self,
+        f: impl Fn(&mut ClientConfig),
+    ) -> Result<(), archdesk_config::config::ConfigError> {
+        f(&mut self.cfg);
+        self.cfg = ClientConfig::edit(&self.paths.config, f)?;
+        Ok(())
+    }
 }
 
 pub struct MainWin {
@@ -1843,9 +1857,10 @@ impl MainWin {
             Ev::App(m) if m == WM_APP_NOTE => self.on_notes(h),
             Ev::App(m) if m == super::WM_APP_GFX_FALLBACK => {
                 if let Some(rt) = self.rt.as_mut() {
-                    rt.cfg.graphics.ui_renderer = "software".into();
-                    rt.cfg.graphics.presentation = "software".into();
-                    if let Err(e) = rt.cfg.save(&rt.paths.config) {
+                    if let Err(e) = rt.edit_cfg(|c| {
+                        c.graphics.ui_renderer = "software".into();
+                        c.graphics.presentation = "software".into();
+                    }) {
                         tracing::warn!(error = %e, "graphics fallback not saved");
                     }
                     let g = rt.cfg.graphics.clone();
@@ -1864,8 +1879,7 @@ impl MainWin {
             }
             Ev::App(m) if m == super::WM_APP_CHAT_WIDTH => {
                 if let (Some(w), Some(rt)) = (super::chat::unsaved_width(), self.rt.as_mut()) {
-                    rt.cfg.ui.chat_width = w;
-                    if let Err(e) = rt.cfg.save(&rt.paths.config) {
+                    if let Err(e) = rt.edit_cfg(|c| c.ui.chat_width = w) {
                         tracing::warn!(error = %e, "chat width not saved");
                     }
                     super::chat::set_saved_width(w);
@@ -2024,8 +2038,7 @@ impl MainWin {
                 // Flip light/dark (overrides "auto"), live in every window, persisted.
                 let next = if h.th.dark { "light" } else { "dark" };
                 if let Some(rt) = self.rt.as_mut() {
-                    rt.cfg.ui.theme = next.into();
-                    if let Err(e) = rt.cfg.save(&rt.paths.config) {
+                    if let Err(e) = rt.edit_cfg(|c| c.ui.theme = next.into()) {
                         message_box(h.hwnd, &e.to_string(), true);
                     }
                     super::settings::sync_theme(next);
@@ -2220,7 +2233,11 @@ impl MainWin {
     }
 
     fn open_settings(&mut self, h: &mut Host, tab: usize) {
-        if let Some(rt) = &self.rt {
+        if let Some(rt) = self.rt.as_mut() {
+            // What was stored since the start (allowed devices, call devices).
+            if let Ok(c) = ClientConfig::load_or_create(&rt.paths.config) {
+                rt.cfg = c;
+            }
             super::settings::open(
                 h.hwnd,
                 &rt.cfg,
@@ -2507,7 +2524,10 @@ impl MainWin {
                                 // One-time password: rotate after every incoming session.
                                 self.new_password();
                             }
-                            trf(S::SessionEnded, &[&id.to_string(), &why])
+                            trf(
+                                S::SessionEnded,
+                                &[&id.to_string(), &crate::strings::end_reason(&why)],
+                            )
                         }
                         other => trf(S::SessionActive, &[&id.to_string(), &format!("{other:?}")]),
                     };
@@ -2633,7 +2653,10 @@ impl MainWin {
         #[cfg(not(test))]
         archdesk_media_win::win::metrics::trim_working_set();
         let err = why != "closed";
-        self.m.event = Some((trf(S::SessionEnded, &[&id, why]), err));
+        self.m.event = Some((
+            trf(S::SessionEnded, &[&id, &crate::strings::end_reason(why)]),
+            err,
+        ));
         // SAFETY: our window. (Not in tests: activation would move the
         // keyboard focus of windows other tests drive in parallel.)
         #[cfg(not(test))]

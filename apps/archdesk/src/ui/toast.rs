@@ -537,8 +537,7 @@ impl Win {
 
 /// Explorer window with the file selected.
 pub fn show_in_folder(p: &std::path::Path) {
-    let args = format!("/select,\"{}\"", p.display());
-    crate::places::open_explorer([args]);
+    crate::places::show_in_explorer(p);
 }
 
 fn xy(lp: LPARAM) -> (i32, i32) {

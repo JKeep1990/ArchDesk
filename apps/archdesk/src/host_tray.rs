@@ -261,6 +261,14 @@ extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             unsafe { PostQuitMessage(0) };
             0
         }
+        // Explorer restarted: the icon is gone, add it again.
+        m if m == crate::main_tray::taskbar_created() => {
+            let tip = STATE.with(|s| s.borrow().as_ref().map(|s| trf(S::TrayTip, &[&s.peer])));
+            if let Some(t) = tip {
+                notify(hwnd, NIM_ADD, Some(&t), None);
+            }
+            0
+        }
         // SAFETY: default processing.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
@@ -341,6 +349,7 @@ pub fn start(
     handle: Handle,
     policy: Arc<HostPolicy>,
     audio_policy: Arc<AudioPolicy>,
+    allow_input: bool,
 ) -> Tray {
     let audio: Arc<Mutex<AudioStatus>> = Arc::default();
     let a2 = Arc::clone(&audio);
@@ -377,7 +386,7 @@ pub fn start(
                 *s.borrow_mut() = Some(State {
                     peer: peer.clone(),
                     handle,
-                    allow_input: true,
+                    allow_input,
                     ended: e2,
                     policy,
                     chat: None,

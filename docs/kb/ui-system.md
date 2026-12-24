@@ -1,7 +1,7 @@
 # UI system
 Keywords: theme, tokens, grid, layout, Direct2D, host, View, scene, dropdown, menu, toast, dialog, toolbar, barpanel, state machine, hotkeys, snapshot, DPI
 Files: apps/archdesk/src/ui/{theme.rs,theme_mgr.rs,layout.rs,scene.rs,host.rs (`View`, `Ev`, `create`, `with`, `Host::after`),gfx.rs,dropdown.rs (`pick`, `lost_foreground`, `TEST_FG`, `popup_frame`),dialog.rs (`ask`, `run_modal`, `pump_until`),toast.rs,toolbar.rs (`BarModel`, `BarAction`, `take_actions`, `PopupToggle`),barpanel.rs (`open`, `update`, `close`, `closes`, `PanelEvent`),snapshot.rs (`SCREENS`),instance.rs (`acquire`, `on_copydata`, `next`),tests.rs}; apps/archdesk/src/strings.rs
-Last verified: 2026-12-11
+Last verified: 2026-12-24 (missed messages, text cache, tray icons); before: 2026-12-11
 
 ## Tokens (`theme.rs`, single source; mockups in design/ are DATA only)
 - Spacing `sp`: 4/8/12/16/24/48; `gap`: WINDOW 24, BLOCK 24, FIELD 16, LABEL 8, INLINE 8, TIGHT 4, CONTROL_X 12, ROW_X 16, BUTTON_X 16.
@@ -11,6 +11,7 @@ Last verified: 2026-12-11
 - Motion `dur`: FAST 120, BASE 180, SLOW 280 ms; ease-out; RISE_DY 8; system "reduce animation" respected.
 - Window sizes: MAIN 920x648 (min 720x528; +48 for the top navigation bar, size::PILL), SETTINGS 760x560, CONSENT 424x272.
 - Rule: no magic numbers in layout code; everything on the 4 px grid; `Scale` keeps 4 DIP an exact pixel multiple at 100-200 %.
+- `ui/host.rs`: application messages (WM_APP..) and WM_CLOSE that arrive while a view runs a modal loop are kept and delivered afterwards (`missed`, `MISSED_TIMER`); a view is never freed while busy. Dialogs open on their owner's monitor. `gfx::Text` caches layouts (600) and sizes (8000) by `text_key`. Every tray icon is added again on `main_tray::taskbar_created()` (Explorer restart).
 
 ## Framework
 - `View::build(&mut Ui)` -> scene prims + hit regions; `View::event(&mut Host, Ev)`; host does double buffering, hover/press/focus, native EDIT overlays, per-monitor DPI; frame timer only while animating (idle = 0 timers).

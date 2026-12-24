@@ -108,6 +108,25 @@ pub struct Text {
     ui: Family,
     mono: Family,
     formats: RefCell<HashMap<FormatKey, (IDWriteTextFormat, IDWriteInlineObject)>>,
+    /// Layouts and sizes of recent texts: a window paints and measures the
+    /// same labels again with every frame.
+    layouts: RefCell<HashMap<u64, IDWriteTextLayout>>,
+    sizes: RefCell<HashMap<u64, (i32, i32)>>,
+}
+
+/// Entries kept in the text caches (then they start over).
+const MAX_LAYOUTS: usize = 600;
+const MAX_SIZES: usize = 8000;
+
+/// Everything a text layout depends on.
+fn text_key(text: &str, st: TextStyle, s: Scale, max_w: f32, wrap: bool, align: Align) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    (st.mono, st.caps, st.weight, st.line, s.dpi, wrap).hash(&mut h);
+    (st.size.to_bits(), st.tracking.to_bits(), max_w.to_bits()).hash(&mut h);
+    (align as u8).hash(&mut h);
+    h.finish()
 }
 
 fn resolve_family(dw: &IDWriteFactory, names: &[&str]) -> Family {
@@ -165,6 +184,8 @@ impl Text {
             ui,
             mono,
             formats: RefCell::new(HashMap::new()),
+            layouts: RefCell::new(HashMap::new()),
+            sizes: RefCell::new(HashMap::new()),
         })
     }
 
@@ -209,8 +230,31 @@ impl Text {
         (lh / 2.0 + cap * s.fx(st.size) / 2.0).round()
     }
 
-    /// Text layout with the exact settings used for painting.
+    /// Text layout with the exact settings used for painting (shared: never
+    /// change a returned layout).
     pub fn layout(
+        &self,
+        text: &str,
+        st: TextStyle,
+        s: Scale,
+        max_w: f32,
+        wrap: bool,
+        align: Align,
+    ) -> Option<IDWriteTextLayout> {
+        let key = text_key(text, st, s, max_w, wrap, align);
+        if let Some(l) = self.layouts.borrow().get(&key) {
+            return Some(l.clone());
+        }
+        let l = self.new_layout(text, st, s, max_w, wrap, align)?;
+        let mut c = self.layouts.borrow_mut();
+        if c.len() >= MAX_LAYOUTS {
+            c.clear();
+        }
+        c.insert(key, l.clone());
+        Some(l)
+    }
+
+    fn new_layout(
         &self,
         text: &str,
         st: TextStyle,
@@ -271,7 +315,11 @@ impl Text {
     pub fn measure(&self, text: &str, st: TextStyle, s: Scale, wrap_w: Option<i32>) -> (i32, i32) {
         let lh = s.px(st.line);
         let max_w = wrap_w.map_or(100_000.0, |w| w as f32);
-        let Some(l) = self.layout(text, st, s, max_w, wrap_w.is_some(), Align::Left) else {
+        let key = text_key(text, st, s, max_w, wrap_w.is_some(), Align::Left);
+        if let Some(r) = self.sizes.borrow().get(&key) {
+            return *r;
+        }
+        let Some(l) = self.new_layout(text, st, s, max_w, wrap_w.is_some(), Align::Left) else {
             return (0, lh);
         };
         let mut m = DWRITE_TEXT_METRICS::default();
@@ -286,7 +334,13 @@ impl Text {
             0.0
         };
         let w = (m.widthIncludingTrailingWhitespace - tr).max(0.0).ceil() as i32;
-        (w, lh * m.lineCount.max(1) as i32)
+        let r = (w, lh * m.lineCount.max(1) as i32);
+        let mut c = self.sizes.borrow_mut();
+        if c.len() >= MAX_SIZES {
+            c.clear();
+        }
+        c.insert(key, r);
+        r
     }
 }
 

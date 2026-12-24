@@ -293,7 +293,7 @@ pub fn swap<L: Launcher>(
     }
     // The new file next to P first (same volume: the final step is a rename),
     // checked again there.
-    std::fs::copy(file, &new).map_err(|e| UpdErr::Install(e.to_string()))?;
+    archdesk_config::copy_synced(file, &new).map_err(|e| UpdErr::Install(e.to_string()))?;
     match sha256_file(&new) {
         Ok((h, _)) if h.eq_ignore_ascii_case(sha256) => {}
         Ok(_) => {

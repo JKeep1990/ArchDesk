@@ -2220,6 +2220,10 @@ impl SettingsWin {
                 return false;
             }
         };
+        let c = match ClientConfig::load_or_create(&self.path) {
+            Ok(disk) if self.live => ClientConfig::merge(&self.m.base, &c, &disk),
+            _ => c,
+        };
         if let Err(e) = c.save(&self.path) {
             message_box(h.hwnd, &trf(S::SaveFailed, &[&e.to_string()]), true);
             return false;

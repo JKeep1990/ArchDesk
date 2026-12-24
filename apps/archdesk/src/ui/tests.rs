@@ -1306,7 +1306,8 @@ fn session_end_returns_to_main_window() {
         .unwrap();
         assert_eq!(remote, "123 456 782", "Connect = reconnect to the same PC");
         let (text, err) = event.expect("reason shown");
-        assert!(text.contains(why), "{text}");
+        // The reason is shown in the UI language (a Russian PC translates it).
+        assert!(text.contains(&crate::strings::end_reason(why)), "{text}");
         assert_eq!(err, why != "closed");
     }
     // SAFETY: our window.

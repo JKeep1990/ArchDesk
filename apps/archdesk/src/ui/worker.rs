@@ -5,7 +5,7 @@
 //! besides the 25 s heartbeat.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -128,13 +128,21 @@ pub fn spawn(
     Worker { tx }
 }
 
+/// The session in which somebody controls this PC from its window.
+struct HostSlot {
+    peer: DeviceId,
+    handle: archdesk_session::Handle,
+    link: Arc<session_win::Link>,
+}
+
 struct W {
     server: String,
     path: PathBuf,
     opts: SessionOpts,
     password: Arc<Mutex<String>>,
     notify: Notify,
-    host_busy: Arc<AtomicBool>,
+    /// The running host session, if any.
+    host: Option<HostSlot>,
     trust: Arc<crate::session_win::ConfigTrust>,
     sessions: Vec<Handle>,
     /// Controller sessions: live quality changes from Settings go here.
@@ -162,7 +170,7 @@ fn run(
         opts,
         password,
         notify,
-        host_busy: Arc::new(AtomicBool::new(false)),
+        host: None,
         trust: crate::session_win::ConfigTrust::new(cfg_path),
         sessions: Vec::new(),
         controllers: Vec::new(),
@@ -291,21 +299,16 @@ fn run(
                     signal = Some(s);
                 }
                 Err(e) => {
-                    // Exponential backoff with jitter (rate limits win), hard cap.
+                    // Exponential backoff with jitter (rate limits win), then slow tries.
                     let wait = conn::login_delay(failures, &e, conn::jitter());
                     failures += 1;
                     (w.notify)(Note::Net(NetState::Offline(e)));
-                    if failures >= conn::MAX_LOGIN_ATTEMPTS {
-                        tracing::warn!(failures, "signaling: automatic retries stopped");
-                        next_try = None;
-                    } else {
-                        tracing::info!(
-                            failures,
-                            wait_ms = wait.as_millis() as u64,
-                            "signaling: retry scheduled"
-                        );
-                        next_try = Some(Instant::now() + wait);
-                    }
+                    tracing::info!(
+                        failures,
+                        wait_ms = wait.as_millis() as u64,
+                        "signaling: retry scheduled"
+                    );
+                    next_try = Some(Instant::now() + wait);
                     (w.notify)(Note::NetRetry(next_try));
                 }
             }
@@ -505,8 +508,8 @@ impl W {
                 let Ok(from) = DeviceId::from_u32(r.from_id) else {
                     return;
                 };
-                let busy = self.host_busy.load(Ordering::Relaxed);
-                let ep = if busy {
+                let slot = self.host.as_ref();
+                let ep = if slot.is_some_and(|h| h.link.busy_for(h.peer == from)) {
                     None
                 } else {
                     session_win::endpoint(&self.server, r.relay.as_ref()).ok()
@@ -522,8 +525,14 @@ impl W {
                     session_token: r.session_token.clone(),
                     candidates: session_win::advertised(&ep, &self.opts),
                 }));
-                self.host_busy.store(true, Ordering::Relaxed);
-                let busy = Arc::clone(&self.host_busy);
+                if let Some(old) = self.host.take()
+                    && !old.link.ended()
+                {
+                    tracing::info!(peer = %from, "the same PC connects again: old session closed");
+                    old.handle.send(archdesk_session::Command::Close);
+                }
+                let link = Arc::new(session_win::Link::default());
+                let l2 = Arc::clone(&link);
                 let n = Arc::clone(&self.notify);
                 let password = self.password.lock().map(|p| p.clone()).unwrap_or_default();
                 let host_token = r.session_token.clone();
@@ -538,9 +547,7 @@ impl W {
                     &r.candidates,
                     &self.opts,
                     Arc::new(move |st| {
-                        if matches!(st, Status::Ended(_)) {
-                            busy.store(false, Ordering::Relaxed);
-                        }
+                        l2.on_status(&st);
                         n(Note::Session {
                             id: from,
                             role: Role::Host,
@@ -551,6 +558,11 @@ impl W {
                 );
                 self.by_token
                     .push((host_token, h.clone(), archdesk_proto::relay::SIDE_HOST));
+                self.host = Some(HostSlot {
+                    peer: from,
+                    handle: h.clone(),
+                    link,
+                });
                 self.sessions.push(h);
             }
             Some(Body::ConnectAck(a)) => {

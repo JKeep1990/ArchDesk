@@ -594,11 +594,18 @@ impl View for FullView {
                 h.invalidate();
             }
             Ev::Close => {
-                PENDING.with(|p| {
-                    if let Some(p) = p.borrow_mut().as_mut() {
+                // Closed without an answer: back to the small card, it still
+                // rings and must stay answerable.
+                let toast = PENDING.with(|p| {
+                    p.borrow_mut().as_mut().map(|p| {
                         p.full = std::ptr::null_mut();
-                    }
+                        p.toast
+                    })
                 });
+                if let Some(t) = toast {
+                    // SAFETY: our window.
+                    unsafe { ShowWindow(t, SW_SHOWNOACTIVATE) };
+                }
                 return true;
             }
             _ => return false,
@@ -707,6 +714,16 @@ pub fn show(main: HWND, invite: CallInvited, who: String) {
         tracing::info!("[calls] invite dropped (do not disturb): listed as missed");
         record_missed(&who);
         return;
+    }
+    // Another caller was still ringing: that call is listed as missed.
+    let other = PENDING.with(|p| {
+        p.borrow()
+            .as_ref()
+            .filter(|p| p.invite.call_id != invite.call_id)
+            .map(|p| p.who.clone())
+    });
+    if let Some(w) = other {
+        record_missed(&w);
     }
     close_all();
     let spec = Spec {

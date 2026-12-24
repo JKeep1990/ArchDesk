@@ -373,6 +373,39 @@ extern "system" fn clip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
     }
 }
 
+/// Pasted remote files stay in the temp folder this long (the program that
+/// pasted them may still read them).
+const KEEP_MS: u64 = 3 * 24 * 3600 * 1000;
+
+/// `clip-<seq>-<ms>` / `drag-<ms>`: when we created that temp folder.
+fn temp_created(name: &str) -> Option<u64> {
+    let ms = match name.strip_prefix("clip-") {
+        Some(r) => {
+            r.split_once('-')
+                .filter(|(q, _)| q.parse::<u64>().is_ok())?
+                .1
+        }
+        None => name.strip_prefix("drag-")?,
+    };
+    ms.parse().ok()
+}
+
+/// Deletes the folders of earlier pastes and drags from the temp folder.
+pub fn clean_temp() {
+    let now = archdesk_config::now_ms();
+    let Ok(dir) = std::fs::read_dir(std::env::temp_dir().join("ArchDesk")) else {
+        return;
+    };
+    for e in dir.flatten() {
+        let old = temp_created(&e.file_name().to_string_lossy())
+            .is_some_and(|t| now.saturating_sub(t) > KEEP_MS);
+        // `file_type` does not follow links.
+        if old && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// Clipboard sync of one session.
 pub struct ClipSync {
     hwnd: Arc<AtomicIsize>,
@@ -474,5 +507,28 @@ mod tests {
             .collect();
         let s = String::from_utf16_lossy(&tail);
         assert_eq!(s, "C:\\a.txt\0D:\\б\0\0");
+    }
+
+    #[test]
+    fn only_our_temp_folders_are_cleaned() {
+        assert_eq!(
+            super::temp_created("clip-7-1766500000000"),
+            Some(1_766_500_000_000)
+        );
+        assert_eq!(
+            super::temp_created("drag-1766500000000"),
+            Some(1_766_500_000_000)
+        );
+        for other in [
+            "clip-7",
+            "clip-x-1",
+            "clip-1-2-3",
+            "drag-",
+            "drag-a",
+            "notes",
+            "",
+        ] {
+            assert_eq!(super::temp_created(other), None, "{other}");
+        }
     }
 }

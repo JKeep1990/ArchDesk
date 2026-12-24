@@ -25,6 +25,17 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Copies a file and waits until it is on the disk: a power cut right after a
+/// following rename must not leave an empty file behind.
+pub fn copy_synced(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<u64> {
+    let n = std::fs::copy(from, to)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(to)?
+        .sync_all()?;
+    Ok(n)
+}
+
 /// Writes `data` to `path` atomically (temp file in the same directory + rename),
 /// so a crash never leaves a half-written config or address book.
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
@@ -35,7 +46,10 @@ pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> 
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "data".into());
-    let tmp = dir.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    // Two threads may save the same file at once: each has its own temp file.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{file_name}.{}-{n}.tmp", std::process::id()));
     {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(data)?;

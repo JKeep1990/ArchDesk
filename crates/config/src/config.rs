@@ -535,14 +535,58 @@ impl ClientConfig {
         toml::to_string_pretty(self).unwrap_or_default()
     }
 
-    /// Loads the config; if the file does not exist, writes the defaults there
-    /// (best effort) and returns them. A malformed file is an error and is
-    /// never overwritten.
+    /// `mine` with the changes others made meanwhile: every setting that is
+    /// still as in `base` (what `mine` started from) comes from `disk`. So a
+    /// window that saves its copy does not undo what was stored since, e.g. a
+    /// device just allowed or revoked.
+    pub fn merge(base: &Self, mine: &Self, disk: &Self) -> Self {
+        fn go(base: &toml::Table, mine: &toml::Table, disk: &toml::Table) -> toml::Table {
+            let mut out = toml::Table::new();
+            for (k, m) in mine {
+                let v = match (base.get(k), m, disk.get(k)) {
+                    (
+                        Some(toml::Value::Table(b)),
+                        toml::Value::Table(m),
+                        Some(toml::Value::Table(d)),
+                    ) => toml::Value::Table(go(b, m, d)),
+                    (b, m, Some(d)) if b == Some(m) => d.clone(),
+                    // Removed meanwhile (an empty list is not written).
+                    (b, m, None) if b == Some(m) => continue,
+                    (_, m, _) => m.clone(),
+                };
+                out.insert(k.clone(), v);
+            }
+            for (k, d) in disk {
+                if !mine.contains_key(k) && !base.contains_key(k) {
+                    out.insert(k.clone(), d.clone());
+                }
+            }
+            out
+        }
+        let table = |c: &Self| toml::Table::try_from(c);
+        match (table(base), table(mine), table(disk)) {
+            (Ok(b), Ok(m), Ok(d)) => go(&b, &m, &d).try_into().unwrap_or_else(|_| mine.clone()),
+            _ => mine.clone(),
+        }
+    }
+
+    /// Changes the file at `path` and returns what it holds now; an unreadable
+    /// file is not touched.
+    pub fn edit(path: &Path, f: impl FnOnce(&mut Self)) -> Result<Self, ConfigError> {
+        let mut c = Self::load_or_create(path)?;
+        f(&mut c);
+        c.save(path)?;
+        Ok(c)
+    }
+
     /// Writes the config atomically (the settings window's OK/Apply).
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         crate::write_atomic(path, self.to_toml().as_bytes()).map_err(ConfigError::Io)
     }
 
+    /// Loads the config; if the file does not exist, writes the defaults there
+    /// (best effort) and returns them. A malformed file is an error and is
+    /// never overwritten.
     pub fn load_or_create(path: &Path) -> Result<Self, ConfigError> {
         match std::fs::read_to_string(path) {
             Ok(text) => Self::from_toml(&text),
@@ -559,6 +603,45 @@ impl ClientConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings opened, then a device was allowed (another thread wrote the
+    /// file), then Settings saved a theme: both changes stay.
+    #[test]
+    fn merge_keeps_what_others_stored() {
+        let dev = |id: u32| TrustedDevice {
+            id,
+            name: format!("pc {id}"),
+            ..Default::default()
+        };
+        let mut base = ClientConfig::default();
+        base.security.trusted = vec![dev(1), dev(2)];
+        let mut mine = base.clone();
+        mine.ui.theme = "dark".into();
+        mine.media.bitrate_kbps = 1234;
+        let mut disk = base.clone();
+        disk.security.trusted.push(dev(3));
+        disk.audio.mic_device = "{mic}".into();
+        let m = ClientConfig::merge(&base, &mine, &disk);
+        assert_eq!(m.ui.theme, "dark");
+        assert_eq!(m.media.bitrate_kbps, 1234);
+        assert_eq!(m.security.trusted.len(), 3);
+        assert_eq!(m.audio.mic_device, "{mic}");
+        // Revoked meanwhile: the old copy does not bring the devices back.
+        disk.security.trusted.clear();
+        let m = ClientConfig::merge(&base, &mine, &disk);
+        assert!(m.security.trusted.is_empty());
+        // From an empty list too.
+        let empty = ClientConfig::default();
+        let mut disk = empty.clone();
+        disk.security.trusted.push(dev(7));
+        let m = ClientConfig::merge(&empty, &empty, &disk);
+        assert_eq!(m.security.trusted.len(), 1);
+        // Both changed the same setting: the window's own choice wins.
+        disk.ui.theme = "light".into();
+        let m = ClientConfig::merge(&empty, &mine, &disk);
+        assert_eq!(m.ui.theme, "dark");
+        assert_eq!(ClientConfig::merge(&base, &base, &base), base);
+    }
 
     /// Public builds contact nothing until configured (README privacy
     /// statement, CODE_SIGNING_POLICY.md): no built-in server, no update

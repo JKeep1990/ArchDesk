@@ -464,7 +464,6 @@ fn share_monitor(output: usize, ctl: &CamCtl, out: &dyn Fn(CamOut) -> bool) {
     }
     tracing::info!(w, h, kbps, "call screen share started");
     let (mut cur, mut last_preview) = (kbps, Instant::now());
-    let rect = hv.desktop_rect();
     while !ctl.stop.load(Ordering::Relaxed) {
         if ctl.force_key.swap(false, Ordering::Relaxed) {
             hv.request_key();
@@ -494,7 +493,7 @@ fn share_monitor(output: usize, ctl: &CamCtl, out: &dyn Fn(CamOut) -> bool) {
             }
         }
         if last_preview.elapsed() >= Duration::from_secs(1)
-            && let Some(f) = crate::share_sources::screen_thumb(rect, 320, 180)
+            && let Some(f) = crate::share_sources::screen_thumb(hv.desktop_rect(), 320, 180)
         {
             last_preview = Instant::now();
             out(CamOut::SharePreview(f));

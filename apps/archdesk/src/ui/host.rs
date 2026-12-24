@@ -37,6 +37,8 @@ const WM_APP_EDITFOCUS: u32 = WM_APP + 42;
 
 const FRAME_TIMER: usize = 1;
 const TIP_TIMER: usize = 2;
+/// Retries messages that came while the view was busy.
+const MISSED_TIMER: usize = 3;
 /// Hover delay before a tooltip shows (ms).
 const TIP_DELAY: u32 = 400;
 const DEADLINE_BASE: usize = 1000;
@@ -788,6 +790,17 @@ struct Inner {
 struct WinState {
     inner: RefCell<Inner>,
     surf: RefCell<Surface>,
+    /// Application messages (and WM_CLOSE) that came while a handler ran a
+    /// modal loop: delivered as soon as it is done.
+    missed: RefCell<Vec<u32>>,
+}
+
+/// Messages routed to the view as [`Ev::App`].
+fn is_app(msg: u32) -> bool {
+    (WM_APP..WM_APP + 0x3000).contains(&msg)
+        && msg != WM_APP_EDITKEY
+        && msg != WM_APP_EDITFOCUS
+        && msg != WM_APP_RETHEME
 }
 
 fn state(hwnd: HWND) -> Option<&'static WinState> {
@@ -1014,10 +1027,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     };
     if msg == WM_NCDESTROY {
         super::theme_mgr::unregister(hwnd);
-        // SAFETY: reclaim the box leaked at creation.
+        // Destroyed with its owner while one of its handlers runs a modal
+        // loop: that handler still uses the state, so it is never freed.
+        let busy = st.inner.try_borrow_mut().is_err() || st.surf.try_borrow_mut().is_err();
+        // SAFETY: reclaim the box leaked at creation, unless it is in use.
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            drop(Box::from_raw(std::ptr::from_ref(st).cast_mut()));
+            if !busy {
+                drop(Box::from_raw(std::ptr::from_ref(st).cast_mut()));
+            }
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
     }
@@ -1047,6 +1065,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     // Everything else needs the state; re-entrant messages (sent while a
     // handler runs a modal loop) fall back to default processing.
     let Ok(mut guard) = st.inner.try_borrow_mut() else {
+        // Not lost: application messages wait, and the default WM_CLOSE would
+        // destroy the window under the handler that is still running.
+        if is_app(msg) || msg == WM_CLOSE {
+            let mut m = st.missed.borrow_mut();
+            if !m.contains(&msg) {
+                m.push(msg);
+            }
+            // SAFETY: our window.
+            unsafe { SetTimer(hwnd, MISSED_TIMER, 50, None) };
+            return 0;
+        }
         // SAFETY: default processing.
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     };
@@ -1309,7 +1338,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_TIMER => {
-            if wp == FRAME_TIMER && inner.host.fade.is_some() {
+            if wp == MISSED_TIMER {
+                // SAFETY: our window.
+                unsafe { KillTimer(hwnd, MISSED_TIMER) };
+                let missed = std::mem::take(&mut *st.missed.borrow_mut());
+                for m in missed {
+                    // SAFETY: our window.
+                    unsafe { PostMessageW(hwnd, m, 0, 0) };
+                }
+            } else if wp == FRAME_TIMER && inner.host.fade.is_some() {
                 inner.host.invalidate();
             } else if wp == TIP_TIMER {
                 // SAFETY: our window.
@@ -1442,11 +1479,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             dispatch(inner, Ev::Destroy);
             0
         }
-        m if (WM_APP..WM_APP + 0x3000).contains(&m)
-            && m != WM_APP_EDITKEY
-            && m != WM_APP_EDITFOCUS
-            && m != WM_APP_RETHEME =>
-        {
+        m if is_app(m) => {
             dispatch(inner, Ev::App(m));
             0
         }
@@ -1510,6 +1543,7 @@ pub fn create(spec: &Spec, view: Box<dyn View>) -> HWND {
             view,
         }),
         surf: RefCell::new(Surface::new()),
+        missed: RefCell::new(Vec::new()),
     });
     let raw = Box::into_raw(st);
     let (c, t) = (wide(spec.class), wide(spec.title));
@@ -1570,11 +1604,17 @@ fn place(hwnd: HWND, spec: &Spec, s: Scale) {
         }
         let x = area.left + ((area.right - area.left) - w) / 2;
         let y = area.top + ((area.bottom - area.top) - h) / 2;
+        // Stay on that monitor: one left of or above the primary one has
+        // negative coordinates.
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST), &mut mi);
+        let work = mi.rcWork;
         SetWindowPos(
             hwnd,
             null_mut(),
-            x.max(0),
-            y.max(0),
+            x.min(work.right - w).max(work.left),
+            y.min(work.bottom - h).max(work.top),
             w,
             h,
             SWP_NOZORDER | SWP_NOACTIVATE,

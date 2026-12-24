@@ -1,10 +1,11 @@
 # Config and CLI
 Keywords: ArchDesk.toml, config keys, defaults, CLI flags, command line, server config, env vars
 Files: crates/config/src/config.rs (`ClientConfig` + sections, `UpdatesConfig`); crates/config/src/paths.rs; apps/archdesk/src/cli.rs (`parse`, `Command`, `BenchArgs`), apps/archdesk/src/cli/platform.rs (Windows command bodies); apps/archdesk-server/src/config.rs; deploy/archdesk-server.toml.example
-Last verified: 2026-12-03 (built-in default server; registration subnet limits)
+Last verified: 2026-12-24 (config merge); before: 2026-12-03 (built-in default server; registration subnet limits)
 
 ## Location
 - `--config <file>`, else `ArchDesk.toml` next to the exe if writable (portable), else `%APPDATA%\ArchDesk`. Service: `%ProgramData%\ArchDesk`. Log `ArchDesk.log` (rotates at `max_file_mb`, one `.1`). Unknown keys ignored; missing file -> defaults written; malformed file -> error, never overwritten.
+- Several writers (2026-12-24): the main window changes the file with `ClientConfig::edit` (reload, change, save); Settings saves `ClientConfig::merge(base, mine, disk)` (settings not touched there keep what others stored: a device allowed or revoked meanwhile). Files are written under unique temp names and synced; an unreadable address book is kept as `.bad-<ms>`.
 
 ## Client keys (default)
 - `[log]` level "info", max_file_mb 5.

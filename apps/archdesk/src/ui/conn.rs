@@ -12,8 +12,11 @@ use crate::strings::{S, tr, trf};
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
 /// Backoff cap.
 pub const BACKOFF_CAP: Duration = Duration::from_secs(30);
-/// Consecutive failed logins before the worker stops and waits for "Retry".
+/// Consecutive failed logins with the quick backoff.
 pub const MAX_LOGIN_ATTEMPTS: u32 = 10;
+/// After that many: a try this often. A PC left alone must come back online
+/// by itself after a long outage.
+pub const SLOW_RETRY: Duration = Duration::from_secs(300);
 /// Wait after a rate-limit answer that carries no "retry in N s".
 pub const RATE_LIMIT_DEFAULT: Duration = Duration::from_secs(60);
 
@@ -176,7 +179,11 @@ pub fn jitter() -> f32 {
 
 /// Delay before login attempt `attempt + 1` after `err` (rate limits win).
 pub fn login_delay(attempt: u32, err: &str, jitter: f32) -> Duration {
-    let b = backoff(attempt, jitter);
+    let b = if attempt + 1 >= MAX_LOGIN_ATTEMPTS {
+        SLOW_RETRY.mul_f32(1.0 + 0.2 * jitter.clamp(-1.0, 1.0))
+    } else {
+        backoff(attempt, jitter)
+    };
     match classify(err) {
         ConnErr::RateLimited(n) => b.max(Duration::from_secs(n)),
         _ => b,
@@ -310,6 +317,17 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After the quick tries it goes on every few minutes, never gives up.
+    #[test]
+    fn login_retries_never_stop() {
+        for a in [MAX_LOGIN_ATTEMPTS - 1, 50, 100_000] {
+            let d = login_delay(a, "winhttp error 12007", 0.0);
+            assert_eq!(d, SLOW_RETRY);
+        }
+        assert!(login_delay(3, "winhttp error 12007", 0.0) < BACKOFF_CAP);
+        assert!(login_delay(200, "x", -1.0) >= SLOW_RETRY / 2);
+    }
 
     /// Connect without password: an unknown PC gets the "enter its password
     /// once" card before any attempt; a known PC is tried key-only, and its

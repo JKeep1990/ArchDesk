@@ -108,7 +108,11 @@ impl Overlay {
             }
             Overlay::Ended(why) => (
                 tr(S::OvEndedTitle).into(),
-                Some(format!("{why}\n{}", tr(S::OvCloseHint))),
+                Some(format!(
+                    "{}\n{}",
+                    crate::strings::end_reason(why),
+                    tr(S::OvCloseHint)
+                )),
                 OvKind::Ended,
             ),
             Overlay::None => return None,
@@ -758,7 +762,12 @@ impl Viewer for WinViewer {
         if matches!(self.overlay, Overlay::Ended(_) | Overlay::HostProblem(_)) {
             return Ok(());
         }
-        self.v.frame(&f.data).map_err(|e| e.to_string())?;
+        if let Err(e) = self.v.frame(&f.data) {
+            // The decoder lost its reference: only a keyframe helps (the
+            // session limits how often it asks).
+            self.commands.push(Command::RequestKeyframe);
+            return Err(e.to_string());
+        }
         self.had_frame = true;
         if self.overlay != Overlay::None && !matches!(self.overlay, Overlay::Reconnecting(_)) {
             self.overlay = Overlay::None;
@@ -914,15 +923,19 @@ impl Viewer for WinViewer {
                 return;
             }
             Ok(State::Starting) => tr(S::OvWaitImage),
-            Ok(State::Blank) => "The remote screen is black",
-            Ok(State::SecureDesktop) => "The remote PC shows the lock screen / UAC prompt",
-            Ok(State::Unavailable) => "The remote PC cannot capture its screen",
-            Err(_) => "No image from the remote PC",
+            Ok(State::Blank) => tr(S::OvBlank),
+            Ok(State::SecureDesktop) => tr(S::OvSecure),
+            Ok(State::Unavailable) => tr(S::OvNoCapture),
+            Err(_) => tr(S::OvNoImage),
         };
         let text = if s.message.is_empty() {
             what.to_string()
         } else {
-            format!("{what}\n{} (capture: {})", s.message, s.backend)
+            format!(
+                "{what}\n{} {}",
+                s.message,
+                trf(S::OvCaptureBy, &[&s.backend])
+            )
         };
         self.overlay = Overlay::HostProblem(text);
         self.render_overlay(Instant::now());
@@ -1056,8 +1069,12 @@ impl Viewer for WinViewer {
             })
             .collect();
         self.bar(|b| {
+            // Sent again when the host's displays change: the chosen monitor
+            // stays, unless it is gone.
+            if b.monitor >= names.len() {
+                b.monitor = 0;
+            }
             b.monitors = names;
-            b.monitor = 0;
         });
     }
     fn event(&mut self, e: &archdesk_session::SessionEvent) {

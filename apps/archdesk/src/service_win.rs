@@ -789,6 +789,50 @@ fn stop_and_wait(s: &Sc) {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+    // It hangs: an update must not leave the old version running.
+    if let Some(pid) = service_pid(s) {
+        tracing::warn!(pid, "the service does not stop: ending its process");
+        // SAFETY: the handle of the service's own process is closed here.
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
+            if !h.is_null() {
+                TerminateProcess(h, 1);
+                WaitForSingleObject(h, 5000);
+                CloseHandle(h);
+            }
+        }
+    }
+}
+
+/// Process of the running service.
+fn service_pid(s: &Sc) -> Option<u32> {
+    // SAFETY: zeroed POD out-param of the size passed, valid handle.
+    unsafe {
+        let mut st: SERVICE_STATUS_PROCESS = std::mem::zeroed();
+        let mut need = 0u32;
+        let ok = QueryServiceStatusEx(
+            s.0,
+            SC_STATUS_PROCESS_INFO,
+            (&raw mut st).cast(),
+            size_of::<SERVICE_STATUS_PROCESS>() as u32,
+            &mut need,
+        );
+        (ok != 0 && st.dwProcessId != 0).then_some(st.dwProcessId)
+    }
+}
+
+/// Starts the service again after a failed update step: an unattended PC must
+/// not stay unreachable because, say, the disk was full.
+fn start_again() {
+    let Ok(m) = scm(SC_MANAGER_CONNECT) else {
+        return;
+    };
+    if let Some(s) = open_service(&m, SERVICE_START) {
+        // SAFETY: valid handle, no arguments.
+        if unsafe { StartServiceW(s.0, 0, std::ptr::null()) } == 0 {
+            tracing::error!(error = %last_error(), "the service was not started again");
+        }
+    }
 }
 
 fn image_path() -> String {
@@ -910,7 +954,7 @@ fn install_exe() -> Result<(), String> {
     }
     std::fs::create_dir_all(program_dir()).map_err(|e| e.to_string())?;
     let tmp = dst.with_extension("exe.new");
-    std::fs::copy(&me, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    archdesk_config::copy_synced(&me, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let old = dst.with_extension("exe.old");
     let _ = std::fs::remove_file(&old);
     if dst.exists() {
@@ -970,24 +1014,33 @@ pub fn install_from_stage(stage: &crate::svc_stage::VerifiedStage) -> Result<Str
         reset,
     )?;
     let m = scm(SC_MANAGER_ALL_ACCESS)?;
-    if let Some(s) = open_service(&m, SERVICE_ALL_ACCESS) {
+    let was_running = open_service(&m, SERVICE_ALL_ACCESS).is_some_and(|s| {
+        let running = state_of(&s) == Some(SERVICE_RUNNING);
         stop_and_wait(&s);
-    }
+        running
+    });
     drop(m);
     let dd = data_dir();
-    // Service-side state that is not part of the user's config survives updates.
-    archdesk_config::write_atomic(&service_config(), &data).map_err(|e| e.to_string())?;
-
-    set_sas_policy(cfg.unattended.allow_sas)?;
-    // Re-enabling on the host is the local confirmation that lifts suspensions.
-    let _ = std::fs::remove_file(dd.join(unattended::LOCKOUT_FILE));
-    install_exe()?;
-    // A config next to the installed exe wins over %APPDATA% for windows
-    // started from Program Files (notifier Join): never leave it serverless.
-    // Only a configured URL is copied: an empty one stays empty, and the
-    // installed copy (same exe) resolves the built-in server itself.
-    fill_installed_server_url(&cfg.server.url);
-    register_service()?;
+    let steps = || -> Result<(), String> {
+        // Service-side state that is not part of the user's config survives updates.
+        archdesk_config::write_atomic(&service_config(), &data).map_err(|e| e.to_string())?;
+        set_sas_policy(cfg.unattended.allow_sas)?;
+        // Re-enabling on the host is the local confirmation that lifts suspensions.
+        let _ = std::fs::remove_file(dd.join(unattended::LOCKOUT_FILE));
+        install_exe()?;
+        // A config next to the installed exe wins over %APPDATA% for windows
+        // started from Program Files (notifier Join): never leave it serverless.
+        // Only a configured URL is copied: an empty one stays empty, and the
+        // installed copy (same exe) resolves the built-in server itself.
+        fill_installed_server_url(&cfg.server.url);
+        register_service()
+    };
+    if let Err(e) = steps() {
+        if was_running {
+            start_again();
+        }
+        return Err(e);
+    }
     audit().write(&AuditEntry::new(
         0,
         "service",

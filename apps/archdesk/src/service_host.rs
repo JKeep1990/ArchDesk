@@ -6,7 +6,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,7 +34,8 @@ use archdesk_session::xfer::{HostPolicy, PathPolicy};
 #[derive(Debug)]
 enum Ev {
     Ctrl(Ctrl),
-    Want(bool),
+    /// Session `.0` needs the helper / is done with it.
+    Want(u64, bool),
     HelperGone(u64),
     /// The local user pressed "Disconnect" on the indicator.
     Disconnect,
@@ -154,6 +155,11 @@ pub struct HelperBus {
     st: Mutex<BusState>,
     frames_tx: Mutex<Sender<VideoOut>>,
     frames_rx: Mutex<Receiver<VideoOut>>,
+    /// A [`ToHelper::Want`] is unanswered (replayed to a new helper).
+    frame_wanted: AtomicBool,
+    /// Generation of the session the bus works for: a replaced one that is
+    /// still closing must not take frames or switch the sound off.
+    owner: AtomicU64,
     /// Speaker PCM from the helper (48 kHz stereo) while the session wants sound.
     audio_tx: Mutex<Sender<Vec<i16>>>,
     audio_rx: Mutex<Receiver<Vec<i16>>>,
@@ -181,6 +187,8 @@ impl HelperBus {
             st: Mutex::new(BusState::default()),
             frames_tx: Mutex::new(tx),
             frames_rx: Mutex::new(rx),
+            frame_wanted: AtomicBool::new(false),
+            owner: AtomicU64::new(0),
         })
     }
 
@@ -251,10 +259,24 @@ impl HelperBus {
                 }
                 let _ = tx.send(Ev::HelperGone(generation));
             });
+        self.replay();
+    }
+
+    /// Is a helper there?
+    fn attached(&self) -> bool {
+        lock(&self.st).attached
+    }
+
+    /// Tells the helper about the session: a new helper, or one that worked
+    /// for the session this one replaces.
+    fn replay(&self) {
         let open = *lock(&self.open);
         if let Some(p) = open {
             self.send(&ToHelper::Open(p));
             self.send(&ToHelper::Key);
+            if self.frame_wanted.load(Ordering::Relaxed) {
+                self.send(&ToHelper::Want);
+            }
         }
         let ind = lock(&self.indicator).clone();
         if let Some(i) = ind {
@@ -275,13 +297,23 @@ impl HelperBus {
         lock(&self.st).attached = false;
     }
 
+    /// Forgets the session. The helper stays attached: the supervisor stops it,
+    /// unless the next session takes it over ([`Self::replay`]).
     fn reset(&self) {
-        self.detach();
+        self.send(&ToHelper::ClipStop);
+        self.send(&ToHelper::Audio(false));
         *lock(&self.open) = None;
         *lock(&self.indicator) = None;
         *lock(&self.clip) = None;
-        *lock(&self.st) = BusState::default();
+        {
+            let mut s = lock(&self.st);
+            *s = BusState {
+                attached: s.attached,
+                ..Default::default()
+            };
+        }
         self.audio_want.store(false, Ordering::Relaxed);
+        self.frame_wanted.store(false, Ordering::Relaxed);
         lock(&self.audio_note).clear();
         let rx = lock(&self.frames_rx);
         while rx.try_recv().is_ok() {}
@@ -295,14 +327,19 @@ impl HelperBus {
 /// microphone is not available in unattended sessions (ARCHITECTURE §5.6).
 struct ProxyAudio {
     bus: Arc<HelperBus>,
+    generation: u64,
 }
 
 struct ProxyCapture {
     bus: Arc<HelperBus>,
+    generation: u64,
 }
 
 impl Drop for ProxyCapture {
     fn drop(&mut self) {
+        if self.bus.owner.load(Ordering::Relaxed) != self.generation {
+            return;
+        }
         self.bus.audio_want.store(false, Ordering::Relaxed);
         self.bus.send(&ToHelper::Audio(false));
     }
@@ -351,6 +388,7 @@ impl archdesk_audio::AudioBackend for ProxyAudio {
         self.bus.send(&ToHelper::Audio(true));
         Ok(Box::new(ProxyCapture {
             bus: Arc::clone(&self.bus),
+            generation: self.generation,
         }))
     }
     fn start_playback(
@@ -365,14 +403,22 @@ impl archdesk_audio::AudioBackend for ProxyAudio {
 /// HostMedia over the helper bus.
 struct ProxyMedia {
     bus: Arc<HelperBus>,
+    generation: u64,
     tx: Sender<Ev>,
     note_shown: Option<Instant>,
     waiting_shown: bool,
 }
 
+impl ProxyMedia {
+    /// The bus works for this session (not for one that replaced it).
+    fn mine(&self) -> bool {
+        self.bus.owner.load(Ordering::Relaxed) == self.generation
+    }
+}
+
 impl Drop for ProxyMedia {
     fn drop(&mut self) {
-        let _ = self.tx.send(Ev::Want(false));
+        let _ = self.tx.send(Ev::Want(self.generation, false));
     }
 }
 
@@ -386,12 +432,22 @@ impl HostMedia for ProxyMedia {
         })
     }
     fn next(&mut self, wait: Duration) -> Result<Vec<VideoOut>, String> {
+        if !self.mine() {
+            std::thread::sleep(wait);
+            return Ok(Vec::new());
+        }
         if lock(&self.bus.st).reconfigured {
             return Ok(Vec::new()); // let the session send the new VideoConfig first
+        }
+        // The session asks only when it can send (`FrameGate`): so does the
+        // helper encode. Frames made ahead would all leave late, in a burst.
+        if !self.bus.frame_wanted.swap(true, Ordering::Relaxed) {
+            self.bus.send(&ToHelper::Want);
         }
         let rx = lock(&self.bus.frames_rx);
         let mut v = Vec::new();
         if let Ok(f) = rx.recv_timeout(wait) {
+            self.bus.frame_wanted.store(false, Ordering::Relaxed);
             v.push(f);
             while let Ok(f) = rx.try_recv() {
                 v.push(f);
@@ -400,22 +456,33 @@ impl HostMedia for ProxyMedia {
         Ok(v)
     }
     fn set_bitrate(&mut self, kbps: u32) {
+        if !self.mine() {
+            return;
+        }
         if let Some(p) = lock(&self.bus.open).as_mut() {
             p.kbps = kbps;
         }
         self.bus.send(&ToHelper::Bitrate(kbps));
     }
     fn set_fps(&mut self, fps: u32) {
+        if !self.mine() {
+            return;
+        }
         if let Some(p) = lock(&self.bus.open).as_mut() {
             p.fps = fps;
         }
         self.bus.send(&ToHelper::Fps(fps));
     }
     fn request_key(&mut self) {
-        self.bus.send(&ToHelper::Key);
+        if self.mine() {
+            self.bus.send(&ToHelper::Key);
+        }
     }
     fn capture_state(&mut self) -> Option<peer::CaptureState> {
         use peer::capture_state::State;
+        if !self.mine() {
+            return None;
+        }
         let mut s = lock(&self.bus.st);
         if let Some((text, at)) = s.note.take() {
             self.note_shown = Some(at);
@@ -455,14 +522,21 @@ impl HostMedia for ProxyMedia {
         lock(&self.bus.st).screens.clone()
     }
     fn select_monitor(&mut self, index: u32) -> Result<(), String> {
-        self.bus.send(&ToHelper::Monitor(index));
+        if self.mine() {
+            self.bus.send(&ToHelper::Monitor(index));
+        }
         Ok(())
     }
     fn set_scale(&mut self, percent: u32) -> bool {
-        self.bus.send(&ToHelper::Scale(percent));
+        if self.mine() {
+            self.bus.send(&ToHelper::Scale(percent));
+        }
         false
     }
     fn take_reconfigured(&mut self) -> bool {
+        if !self.mine() {
+            return false;
+        }
         let mut s = lock(&self.bus.st);
         std::mem::take(&mut s.reconfigured) && s.config.is_some()
     }
@@ -591,6 +665,7 @@ struct Active {
     peer: DeviceId,
     generation: u64,
     session_token: Vec<u8>,
+    link: Arc<crate::session_win::Link>,
 }
 
 fn pinned(cfg: &ClientConfig, peer: u32) -> bool {
@@ -810,8 +885,12 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                         rdp_check(&cfg, &bus);
                     }
                 }
-                Ev::Want(w) => {
+                Ev::Want(g, _) if g != session_gen => {}
+                Ev::Want(_, w) => {
                     outs.extend(sup.step(SupIn::Console(svc::console_session()), now));
+                    if w && bus.attached() {
+                        bus.replay();
+                    }
                     outs.extend(sup.step(SupIn::Want(w), now));
                     if w {
                         rdp_check(&cfg, &bus);
@@ -1094,7 +1173,10 @@ fn on_incoming(
             connect_reject::Reason::Declined,
         );
     };
-    if active.is_some() {
+    if active
+        .as_ref()
+        .is_some_and(|a| a.link.busy_for(a.peer.get() == peer))
+    {
         return refuse(
             "busy (another session is active)",
             connect_reject::Reason::Busy,
@@ -1120,6 +1202,17 @@ fn on_incoming(
         Ok(ep) => ep,
         Err(e) => return refuse(&e, connect_reject::Reason::Declined),
     };
+    if let Some(old) = active.take()
+        && !old.link.ended()
+    {
+        audit.write(&AuditEntry::new(
+            peer,
+            "ended",
+            "",
+            "the same device connects again: its silent session was closed",
+        ));
+        old.handle.send(Command::Close);
+    }
     *session_gen += 1;
     let generation = *session_gen;
     let opts = SessionOpts::from_config(cfg);
@@ -1136,6 +1229,7 @@ fn on_incoming(
         max_height: opts.max_height.unwrap_or(0),
     };
     bus.reset();
+    bus.owner.store(generation, Ordering::Relaxed);
     *lock(&bus.open) = Some(open);
     *lock(&bus.indicator) = Some(ToHelper::Indicator {
         peer: from.to_string(),
@@ -1157,37 +1251,42 @@ fn on_incoming(
     let grants = grants_text(cfg);
     let started = Instant::now();
     let shown = Arc::new(AtomicBool::new(false));
-    let on_status = Arc::new(move |st: Status| match &st {
-        Status::AutoAccepted => a2.write(&AuditEntry::new(
-            peer,
-            "accepted",
-            "",
-            &format!("trusted device, permanent password; {grants}"),
-        )),
-        Status::Active { path, .. } => {
-            if !shown.swap(true, Ordering::Relaxed) {
+    let link = Arc::new(crate::session_win::Link::default());
+    let l2 = Arc::clone(&link);
+    let on_status = Arc::new(move |st: Status| {
+        l2.on_status(&st);
+        match &st {
+            Status::AutoAccepted => a2.write(&AuditEntry::new(
+                peer,
+                "accepted",
+                "",
+                &format!("trusted device, permanent password; {grants}"),
+            )),
+            Status::Active { path, .. } => {
+                if !shown.swap(true, Ordering::Relaxed) {
+                    a2.write(&AuditEntry::new(
+                        peer,
+                        "active",
+                        path.as_str(),
+                        "session running",
+                    ));
+                }
+            }
+            Status::Ended(why) => {
                 a2.write(&AuditEntry::new(
                     peer,
-                    "active",
-                    path.as_str(),
-                    "session running",
+                    "ended",
+                    "",
+                    &format!("{why} (after {} s)", started.elapsed().as_secs()),
                 ));
+                let _ = tx2.send(Ev::SessionEnded(generation));
             }
+            _ => {}
         }
-        Status::Ended(why) => {
-            a2.write(&AuditEntry::new(
-                peer,
-                "ended",
-                "",
-                &format!("{why} (after {} s)", started.elapsed().as_secs()),
-            ));
-            let _ = tx2.send(Ev::SessionEnded(generation));
-        }
-        _ => {}
     });
     let (bm, tm) = (Arc::clone(bus), tx.clone());
     let media: archdesk_session::MediaFactory = Box::new(move || {
-        let _ = tm.send(Ev::Want(true));
+        let _ = tm.send(Ev::Want(generation, true));
         // Wait (bounded) for the helper's first video config.
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(15) && lock(&bm.st).config.is_none() {
@@ -1195,6 +1294,7 @@ fn on_incoming(
         }
         Ok(Box::new(ProxyMedia {
             bus: bm,
+            generation,
             tx: tm,
             note_shown: None,
             waiting_shown: false,
@@ -1240,6 +1340,7 @@ fn on_incoming(
         audio: archdesk_session::AudioOpts {
             backend: Some(Arc::new(ProxyAudio {
                 bus: Arc::clone(bus),
+                generation,
             })),
             kbps: cfg.audio.bitrate_kbps,
             ..Default::default()
@@ -1269,6 +1370,7 @@ fn on_incoming(
         peer: from,
         generation,
         session_token: r.session_token.clone(),
+        link,
     });
     Ok(cands)
 }
@@ -1276,6 +1378,62 @@ fn on_incoming(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A controller that was killed connects again: its new session takes the
+    /// running helper over. (The helper was cut off, and the new session
+    /// waited for a picture forever.)
+    #[test]
+    fn a_new_session_takes_the_running_helper_over() {
+        let bus = HelperBus::new();
+        let path = std::env::temp_dir().join(format!("archdesk-bus-{}", std::process::id()));
+        *lock(&bus.out) = Some(File::create(&path).unwrap());
+        lock(&bus.st).attached = true;
+        let (tx, _rx) = mpsc::channel();
+        let media = |generation| ProxyMedia {
+            bus: Arc::clone(&bus),
+            generation,
+            tx: tx.clone(),
+            note_shown: None,
+            waiting_shown: false,
+        };
+        let open = OpenParams {
+            codec: 0,
+            encoder: 0,
+            fps: 30,
+            kbps: 4000,
+            max_height: 0,
+        };
+        *lock(&bus.open) = Some(open);
+        bus.owner.store(1, Ordering::Relaxed);
+        let mut old = media(1);
+        // What `on_incoming` and `Ev::Want` do for the second session.
+        bus.reset();
+        bus.owner.store(2, Ordering::Relaxed);
+        *lock(&bus.open) = Some(open);
+        assert!(bus.attached(), "the helper is kept");
+        bus.replay();
+        // The helper answers for the new session; the old one must not take it.
+        lock(&bus.st).config = Some(old.config());
+        lock(&bus.st).reconfigured = true;
+        assert!(!old.take_reconfigured());
+        old.set_bitrate(100);
+        let mut new = media(2);
+        assert!(new.take_reconfigured());
+        assert!(new.next(Duration::from_millis(1)).unwrap().is_empty());
+        assert_eq!(lock(&bus.open).unwrap().kbps, 4000);
+        *lock(&bus.out) = None;
+        let mut f = File::open(&path).unwrap();
+        let mut sent = Vec::new();
+        while let Ok(Some((t, b))) = read_msg(&mut f) {
+            sent.push(ToHelper::decode(t, &b).unwrap());
+        }
+        let _ = std::fs::remove_file(&path);
+        let at = |f: fn(&ToHelper) -> bool| sent.iter().position(f);
+        let opened = at(|m| matches!(m, ToHelper::Open(_))).expect("capture opened again");
+        assert!(at(|m| matches!(m, ToHelper::Want)).expect("a picture asked for") > opened);
+        assert!(at(|m| matches!(m, ToHelper::Audio(false))).expect("quiet") < opened);
+        assert!(at(|m| matches!(m, ToHelper::Bitrate(_))).is_none());
+    }
 
     /// Unattended clipboard follows [unattended] allow_clipboard and
     /// [permissions] clipboard, for text and rich content alike.

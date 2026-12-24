@@ -324,9 +324,10 @@ impl View for PickerView {
                 self.scroll = 0;
             }
             Ev::EditFocus(id, on) => self.edit_focus = on.then_some(id),
-            Ev::Wheel(_, d) => {
+            Ev::Wheel(delta, _) => {
                 let max = (self.content_h - h.client_size().1 / 2).max(0);
-                self.scroll = (self.scroll - d / 2).clamp(0, max);
+                let step = h.s.px(size::ROW) * 2;
+                self.scroll = (self.scroll - delta * step / 120).clamp(0, max);
             }
             Ev::Key(k)
                 if k == u32::from(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE) =>

@@ -323,6 +323,11 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             }
             0
         }
+        // The service may start the agent before the taskbar exists.
+        m if m == crate::main_tray::taskbar_created() => {
+            notify(hwnd, NIM_ADD, Some(tr(S::NotifierTip)), None);
+            0
+        }
         // SAFETY: default processing.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }

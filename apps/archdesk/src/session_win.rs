@@ -4,6 +4,7 @@
 //! [`archdesk_session`].
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -52,6 +53,8 @@ pub struct SessionOpts {
     pub audio: archdesk_config::config::AudioConfig,
     pub perm_audio_out: String,
     pub perm_mic: String,
+    /// `[permissions]` of this PC as a host.
+    pub perms: archdesk_config::config::Permissions,
 }
 
 #[derive(Clone)]
@@ -120,6 +123,7 @@ impl SessionOpts {
             audio: cfg.audio.clone(),
             perm_audio_out: cfg.permissions.audio_out.clone(),
             perm_mic: cfg.permissions.microphone.clone(),
+            perms: cfg.permissions.clone(),
         }
     }
 
@@ -165,6 +169,72 @@ pub(crate) fn ws_connect() -> WsConnect {
             .map(|w| Arc::new(w) as Arc<dyn WsLink>)
             .map_err(|e| e.to_string())
     })
+}
+
+// ------------------------------------------------------------- permissions
+
+/// One `[permissions]` value; anything unknown counts as "ask".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Perm {
+    Allow,
+    Ask,
+    Deny,
+}
+
+fn perm(v: &str) -> Perm {
+    match v.trim() {
+        v if v.eq_ignore_ascii_case("allow") => Perm::Allow,
+        v if v.eq_ignore_ascii_case("deny") => Perm::Deny,
+        _ => Perm::Ask,
+    }
+}
+
+/// Applies `[permissions]` files / clipboard to a session's policy. "ask":
+/// file transfer is asked once, clipboard text is on, images and files
+/// through the clipboard are off (tray switch), unless `trusted`.
+fn apply_permissions(p: &HostPolicy, perms: &archdesk_config::config::Permissions, trusted: bool) {
+    let files = match perm(&perms.files) {
+        Perm::Allow => 2,
+        Perm::Ask if trusted => 2,
+        Perm::Ask => 1,
+        Perm::Deny => 0,
+    };
+    p.files.store(files, Ordering::Relaxed);
+    let clip = perm(&perms.clipboard);
+    p.clipboard_text
+        .store(clip != Perm::Deny, Ordering::Relaxed);
+    let rich = clip == Perm::Allow || (clip == Perm::Ask && trusted);
+    p.clipboard_rich.store(rich, Ordering::Relaxed);
+}
+
+// ------------------------------------------------------- one session at a time
+
+/// What a host needs to know about its running session when the next
+/// request comes in: one controller at a time, but a controller that was
+/// killed or lost its network must not lock itself out until the session's
+/// resume grace (minutes) is over.
+#[derive(Default)]
+pub(crate) struct Link {
+    silent: AtomicBool,
+    ended: AtomicBool,
+}
+
+impl Link {
+    pub(crate) fn on_status(&self, st: &Status) {
+        match st {
+            Status::Ended(_) => self.ended.store(true, Ordering::Relaxed),
+            Status::Reconnecting => self.silent.store(true, Ordering::Relaxed),
+            _ => self.silent.store(false, Ordering::Relaxed),
+        }
+    }
+    pub(crate) fn ended(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
+    }
+    /// Refuse a new request? Only the same device replaces a session, and
+    /// only one that has gone silent.
+    pub(crate) fn busy_for(&self, same_peer: bool) -> bool {
+        !self.ended() && !(same_peer && self.silent.load(Ordering::Relaxed))
+    }
 }
 
 // ------------------------------------------------------------- host media
@@ -231,6 +301,13 @@ impl HostMedia for WinHostMedia {
     }
     fn set_scale(&mut self, percent: u32) -> bool {
         self.0.set_scale(percent).unwrap_or(false)
+    }
+    fn take_reconfigured(&mut self) -> bool {
+        let changed = self.0.take_reconfigured();
+        if changed && let Ok(mut r) = self.1.lock() {
+            *r = Some(self.0.desktop_rect());
+        }
+        changed
     }
     fn capture_state(&mut self) -> Option<peer::CaptureState> {
         self.0.take_status().map(|s| peer::CaptureState {
@@ -708,19 +785,29 @@ struct Live {
     tray: Option<crate::host_tray::Tray>,
 }
 
+/// What a host session shares, for its tray indicator.
+struct HostLive {
+    policy: Arc<HostPolicy>,
+    audio: Arc<AudioPolicy>,
+    /// `[permissions]` input / chat are not "deny".
+    input: bool,
+    chat: bool,
+}
+
 /// Wraps the status/event callbacks of `cfg` to run [`Live`]; returns the
 /// cell that must receive the session handle once started.
 fn live_session(
     cfg: &mut Config,
     peer: DeviceId,
     clip: archdesk_session::xfer::ClipSettings,
-    policy: Option<(Arc<HostPolicy>, Arc<AudioPolicy>)>,
+    host_live: Option<HostLive>,
 ) -> Arc<Mutex<Option<Handle>>> {
     let handle_cell: Arc<Mutex<Option<Handle>>> = Arc::default();
     let live: Arc<Mutex<Live>> = Arc::default();
     let user_cb = Arc::clone(&cfg.on_status);
     let (hc, l2) = (Arc::clone(&handle_cell), Arc::clone(&live));
-    let host = policy.is_some();
+    let host = host_live.is_some();
+    let chat = host_live.as_ref().is_some_and(|h| h.chat);
     cfg.on_status = Arc::new(move |st: Status| {
         match &st {
             Status::Active { .. } => {
@@ -731,12 +818,13 @@ fn live_session(
                     if clip.send || clip.receive {
                         l.clip = Some(crate::clipboard_win::start(Box::new(h.clone()), clip));
                     }
-                    if let Some((p, a)) = &policy {
+                    if let Some(p) = &host_live {
                         l.tray = Some(crate::host_tray::start(
                             peer.to_string(),
                             h,
-                            Arc::clone(p),
-                            Arc::clone(a),
+                            Arc::clone(&p.policy),
+                            Arc::clone(&p.audio),
+                            p.input,
                         ));
                     }
                 }
@@ -767,12 +855,12 @@ fn live_session(
                         c.on_offer(*seq, kinds.clone());
                     }
                 }
-                SessionEvent::Chat { text, .. } if host => {
+                SessionEvent::Chat { text, .. } if chat => {
                     if let Some(t) = &l.tray {
                         t.chat(text);
                     }
                 }
-                SessionEvent::ChatTyping if host => {
+                SessionEvent::ChatTyping if chat => {
                     if let Some(t) = &l.tray {
                         t.typing();
                     }
@@ -915,12 +1003,10 @@ pub fn start_host(
         let r2 = Arc::clone(&r2);
         Ok(Box::new(WinHostMedia(v, r2)) as Box<dyn HostMedia>)
     });
-    // Permissions: clipboard text allowed; images/files and file transfer for
-    // trusted devices, otherwise file transfer is asked once.
-    let trusted = trust
-        .as_ref()
-        .is_some_and(|t| t.lookup(from.get()).is_some());
-    let mut policy = HostPolicy::new(trusted, PathPolicy::system_default());
+    // The ID comes from the server: the rights of a trusted device are
+    // given only once its key and password are proven (`AutoAccepted`).
+    let mut policy = HostPolicy::new(false, PathPolicy::system_default());
+    apply_permissions(&policy, &opts.perms, false);
     policy.ask = Some(Box::new(move |_| ask_files(from)));
     policy.places = Some(Box::new(|| {
         crate::places::known_places(std::ptr::null_mut())
@@ -928,6 +1014,15 @@ pub fn start_host(
     policy.drive_info = Some(Box::new(crate::places::drive_info));
     let policy = Arc::new(policy);
     let audio_policy = opts.audio_policy();
+    let on_status: Arc<dyn Fn(Status) + Send + Sync> = {
+        let (p, perms) = (Arc::clone(&policy), opts.perms.clone());
+        Arc::new(move |st| {
+            if st == Status::AutoAccepted {
+                apply_permissions(&p, &perms, true);
+            }
+            on_status(st);
+        })
+    };
     let mut cfg = Config {
         role: Role::Host,
         session_token,
@@ -956,7 +1051,14 @@ pub fn start_host(
         audio_policy: Some(Arc::clone(&audio_policy)),
     };
     transport_events(&mut cfg, opts);
-    let cell = live_session(&mut cfg, from, opts.clip, Some((policy, audio_policy)));
+    let input = perm(&opts.perms.input) != Perm::Deny;
+    let live = HostLive {
+        policy,
+        audio: audio_policy,
+        input,
+        chat: perm(&opts.perms.chat) != Perm::Deny,
+    };
+    let cell = live_session(&mut cfg, from, opts.clip, Some(live));
     let h = archdesk_session::start(
         ep,
         cfg,
@@ -966,6 +1068,9 @@ pub fn start_host(
             consent: Box::new(ask_consent),
         },
     );
+    if !input {
+        h.send(archdesk_session::Command::AllowInput(false));
+    }
     if let Ok(mut c) = cell.lock() {
         *c = Some(h.clone());
     }
@@ -1031,5 +1136,45 @@ mod text_input_tests {
         // "\r\n" is one Enter, "\n" another, "\x07" (bell) is dropped.
         assert_eq!(events("a\r\n\n\t\r\x07a"), want);
         assert!(events("").is_empty());
+    }
+
+    /// `[permissions]` hold in attended sessions; a trusted device gets more
+    /// only once it has proven itself.
+    #[test]
+    fn permissions_apply_to_attended_sessions() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let p = HostPolicy::new(false, PathPolicy::default());
+        let state = |files: &str, clip: &str, trusted| {
+            let perms = archdesk_config::config::Permissions {
+                files: files.into(),
+                clipboard: clip.into(),
+                ..Default::default()
+            };
+            apply_permissions(&p, &perms, trusted);
+            (
+                p.files.load(Relaxed),
+                p.clipboard_text.load(Relaxed),
+                p.clipboard_rich.load(Relaxed),
+            )
+        };
+        assert_eq!(state("ask", "ask", false), (1, true, false));
+        assert_eq!(state("ask", "ask", true), (2, true, true));
+        assert_eq!(state("allow", "allow", false), (2, true, true));
+        for trusted in [false, true] {
+            assert_eq!(state("deny", " Deny ", trusted), (0, false, false));
+        }
+    }
+
+    /// Only the same device replaces a session, and only a silent one.
+    #[test]
+    fn a_silent_session_gives_way_to_the_same_pc() {
+        let l = Link::default();
+        assert!(l.busy_for(true) && l.busy_for(false));
+        l.on_status(&Status::Reconnecting);
+        assert!(!l.busy_for(true) && l.busy_for(false));
+        l.on_status(&Status::Authenticating);
+        assert!(l.busy_for(true), "it came back");
+        l.on_status(&Status::Ended("closed".into()));
+        assert!(!l.busy_for(true) && !l.busy_for(false));
     }
 }

@@ -8,7 +8,7 @@
 //! arrive as [`FilesEvent`]s.
 
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use archdesk_proto::peer::{Conflict, FsEntry};
 use archdesk_session::xfer::{FilesCmd, FilesEvent, XferState};
@@ -171,39 +171,73 @@ pub fn friendly(err: &str) -> String {
     }
 }
 
-fn local_drives() -> Vec<String> {
+/// The drives of this PC with their details.
+fn local_drives() -> Vec<FsEntry> {
     (b'A'..=b'Z')
-        .map(|c| format!("{}:\\", c as char))
-        .filter(|d| Path::new(d).exists())
+        .filter_map(|c| {
+            let name = format!("{}:\\", c as char);
+            let (label, kind, size, free) = crate::places::drive_info(&name)?;
+            Some(FsEntry {
+                name,
+                dir: true,
+                label,
+                kind,
+                size,
+                free,
+                ..Default::default()
+            })
+        })
         .collect()
 }
 
-/// (total, free) bytes of a local drive.
-fn drive_usage(root: &str) -> Option<(u64, u64)> {
-    let w = crate::ui::wide(root);
-    let (mut free, mut total, mut tfree) = (0u64, 0u64, 0u64);
-    // SAFETY: valid string and out-params.
-    let ok = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            w.as_ptr(),
-            &mut free,
-            &mut total,
-            &mut tfree,
-        )
+/// Moves files and folders of this PC to the Recycle Bin. Windows itself asks
+/// about those that do not fit there (a USB stick, a very large folder).
+fn recycle(owner: HWND, paths: &[String]) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
     };
-    (ok != 0 && total > 0).then_some((total, free))
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let from = double_nul(paths);
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: owner,
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: (FOF_ALLOWUNDO
+            | FOF_NOCONFIRMATION
+            | FOF_NOERRORUI
+            | FOF_SILENT
+            | FOF_WANTNUKEWARNING) as u16,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    // SAFETY: `from` is a double-NUL-terminated list that outlives the call.
+    let r = unsafe { SHFileOperationW(&mut op) };
+    if r == 0 {
+        Ok(())
+    } else {
+        let e = std::io::Error::from_raw_os_error(r);
+        Err(format!(
+            "{}: {}",
+            paths[0],
+            archdesk_session::xfer::io_text(&e)
+        ))
+    }
 }
 
-fn local_drive(root: &str) -> FsEntry {
-    let mut e = FsEntry {
-        name: root.to_owned(),
-        dir: true,
-        ..Default::default()
-    };
-    if let Some((label, kind, total, free)) = crate::places::drive_info(root) {
-        (e.label, e.kind, e.size, e.free) = (label, kind, total, free);
+/// `a\0b\0\0`: the path list of `SHFileOperationW`.
+fn double_nul(paths: &[String]) -> Vec<u16> {
+    let mut v: Vec<u16> = Vec::new();
+    for p in paths {
+        v.extend(p.encode_utf16());
+        v.push(0);
     }
-    e
+    v.push(0);
+    v
 }
 
 fn local_list(dir: &str) -> Result<Vec<FsEntry>, String> {
@@ -533,9 +567,10 @@ pub struct FilesView {
     edit_focus: Option<Id>,
 }
 
-// ids: pane base + offsets; queue base.
-const PL: Id = 10_000;
-const PR: Id = 20_000;
+// ids: pane base + offsets; queue base. A folder may hold very many files:
+// the rows of one pane must never reach the ids of the other.
+const PL: Id = 1_000_000;
+const PR: Id = 2_000_000;
 const UP: Id = 1;
 const REFRESH: Id = 2;
 const MKDIR: Id = 3;
@@ -554,7 +589,9 @@ const QA: Id = 500;
 const F_RENAME: Id = 13;
 const CRUMB: Id = 20;
 const ROW: Id = 1000;
-const Q: Id = 30_000;
+/// Rows of a pane that can be clicked.
+const MAX_ROWS: Id = PR - PL - ROW;
+const Q: Id = 3_000_000;
 const Q_CONFLICT: Id = 1;
 const Q_CLEAR: Id = 2;
 const Q_ROW: Id = 100;
@@ -588,12 +625,12 @@ impl FilesView {
 
     fn go_local(&mut self, h: Option<&mut Host>, dir: &str) {
         if dir.is_empty() {
-            let drives = local_drives();
-            self.l.usage = drives
+            let entries = local_drives();
+            self.l.usage = entries
                 .iter()
-                .filter_map(|d| drive_usage(d).map(|u| (d.clone(), u)))
+                .filter(|e| e.size > 0)
+                .map(|e| (e.name.clone(), (e.size, e.free)))
                 .collect();
-            let entries: Vec<FsEntry> = drives.into_iter().map(|n| local_drive(&n)).collect();
             self.l.drives.clone_from(&entries);
             self.l.set("", entries, None);
         } else {
@@ -833,7 +870,14 @@ impl FilesView {
             h.hwnd,
             Kind::Warning,
             tr(S::FmDeleteTitle),
-            &trf(S::FmConfirmDelete, &[&sel.len().to_string()]),
+            &trf(
+                if remote {
+                    S::FmConfirmDelete
+                } else {
+                    S::FmConfirmRecycle
+                },
+                &[&sel.len().to_string()],
+            ),
             &[
                 (tr(S::Cancel), Btn::Secondary),
                 (tr(S::Remove), Btn::Danger),
@@ -842,28 +886,17 @@ impl FilesView {
         {
             return;
         }
-        for (p, e) in sel {
-            if remote {
-                cmd(FilesCmd::Delete { path: p });
-            } else {
-                let r = if e.dir {
-                    std::fs::remove_dir_all(&p)
-                } else {
-                    std::fs::remove_file(&p)
-                };
-                if let Err(err) = r {
-                    dialog::info(
-                        h.hwnd,
-                        Kind::Error,
-                        tr(S::Error),
-                        &format!("{p}: {}", archdesk_session::xfer::io_text(&err)),
-                    );
-                }
+        if remote {
+            for (path, _) in sel {
+                cmd(FilesCmd::Delete { path });
             }
+            return;
         }
-        if !remote {
-            self.refresh(h, false);
+        let paths: Vec<String> = sel.into_iter().map(|(p, _)| p).collect();
+        if let Err(e) = recycle(h.hwnd, &paths) {
+            dialog::info(h.hwnd, Kind::Error, tr(S::Error), &e);
         }
+        self.refresh(h, false);
     }
 
     fn mkdir(&mut self, h: &mut Host, remote: bool) {
@@ -1386,7 +1419,11 @@ impl FilesView {
         let at_root = pane.cwd.is_empty();
         let first = (pane.scroll / rh.max(1)) as usize;
         let n_vis = (list.h / rh.max(1)) as usize + 2;
-        for i in first..(first + n_vis).min(pane.entries.len()) {
+        for i in first
+            ..(first + n_vis)
+                .min(pane.entries.len())
+                .min(MAX_ROWS as usize)
+        {
             let e = &pane.entries[i];
             let r = Rect::new(
                 list.x + ui.px(sp::S4),
@@ -1804,7 +1841,7 @@ impl View for FilesView {
                 } else {
                     (false, id.saturating_sub(PL))
                 };
-                if (ROW..ROW + 9000).contains(&off) {
+                if (ROW..ROW + MAX_ROWS).contains(&off) {
                     self.open_entry(h, remote, (off - ROW) as usize);
                 }
             }
@@ -1816,7 +1853,7 @@ impl View for FilesView {
                     (false, id.saturating_sub(PL))
                 };
                 // After an OLE drag-out the button-up went to OLE: stale moves.
-                if id >= Q || !(ROW..ROW + 9000).contains(&off) || !left_button_down() {
+                if id >= Q || !(ROW..ROW + MAX_ROWS).contains(&off) || !left_button_down() {
                     return false;
                 }
                 let d = self.drag.get_or_insert(Drag {
@@ -2022,7 +2059,9 @@ impl FilesView {
                     self.go(h, remote, &path);
                 }
             }
-            r if (ROW..ROW + 9000).contains(&r) => self.pane(remote).click_row((r - ROW) as usize),
+            r if (ROW..ROW + MAX_ROWS).contains(&r) => {
+                self.pane(remote).click_row((r - ROW) as usize)
+            }
             _ => {}
         }
         h.invalidate();
@@ -2039,7 +2078,7 @@ impl FilesView {
         let remote = id >= PR;
         let off = id - base(remote);
         self.active_remote = remote;
-        if (ROW..ROW + 9000).contains(&off) {
+        if (ROW..ROW + MAX_ROWS).contains(&off) {
             let i = (off - ROW) as usize;
             let p = self.pane(remote);
             if !p.sel.contains(&i) {
@@ -2200,7 +2239,7 @@ pub fn open(owner: HWND, peer: &str) {
     let mut v = FilesView::new(peer);
     let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into());
     v.l.places = crate::places::known_places(std::ptr::null_mut());
-    v.l.drives = local_drives().iter().map(|d| local_drive(d)).collect();
+    v.l.drives = local_drives();
     v.go_local(None, &home);
     let spec = Spec {
         class: "ArchDeskFiles",
@@ -2366,6 +2405,24 @@ fn outside(hwnd: HWND, x: i32, y: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder with very many files: its rows stay out of the other pane's
+    /// and the queue's controls.
+    #[test]
+    fn row_ids_never_reach_other_controls() {
+        const { assert!(MAX_ROWS > 500_000) };
+        assert_eq!(PL + ROW + MAX_ROWS, PR);
+        const { assert!(PR + ROW + MAX_ROWS <= Q) };
+    }
+
+    #[test]
+    fn deleted_local_files_go_to_the_recycle_bin_call() {
+        let v = double_nul(&["C:\\a".into(), "C:\\b".into()]);
+        assert_eq!(String::from_utf16_lossy(&v), "C:\\a\0C:\\b\0\0");
+        assert!(recycle(std::ptr::null_mut(), &[]).is_ok());
+        let gone = std::env::temp_dir().join("archdesk-no-such-file.bin");
+        assert!(recycle(std::ptr::null_mut(), &[gone.display().to_string()]).is_err());
+    }
 
     #[test]
     fn history_back_forward_bounded() {

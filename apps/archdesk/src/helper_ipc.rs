@@ -70,6 +70,9 @@ pub enum ToHelper {
     },
     /// The controller is typing in the chat.
     ChatTyping,
+    /// The session can send the next picture: capture and encode one. The
+    /// helper never works ahead, so nothing piles up behind a slow path.
+    Want,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -259,6 +262,7 @@ impl ToHelper {
             }
             ToHelper::ChatTyping => (19, vec![]),
             ToHelper::Text(t) => (20, t.as_bytes().to_vec()),
+            ToHelper::Want => (21, vec![]),
         }
     }
 
@@ -327,6 +331,7 @@ impl ToHelper {
             20 => {
                 ToHelper::Text(String::from_utf8_lossy(&b[..b.len().min(16 * 1024)]).into_owned())
             }
+            21 => ToHelper::Want,
             _ => return Err(bad("unknown message to helper")),
         })
     }
@@ -443,11 +448,11 @@ pub fn read_msg(r: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
     if len == 0 || len > MAX_MSG {
         return Err(bad("bad message length"));
     }
-    let mut b = vec![0u8; len];
+    let mut ty = [0u8; 1];
+    r.read_exact(&mut ty)?;
+    let mut b = vec![0u8; len - 1];
     r.read_exact(&mut b)?;
-    let ty = b[0];
-    b.remove(0);
-    Ok(Some((ty, b)))
+    Ok(Some((ty[0], b)))
 }
 
 pub fn send_to_helper(w: &mut impl Write, m: &ToHelper) -> io::Result<()> {
@@ -665,5 +670,19 @@ mod tests {
             assert_eq!(t, 20);
             assert_eq!(&ToHelper::decode(t, &b).unwrap(), m);
         }
+    }
+
+    /// The request for the next picture, and short messages around it.
+    #[test]
+    fn want_round_trip() {
+        let mut pipe = Vec::new();
+        send_to_helper(&mut pipe, &ToHelper::Want).unwrap();
+        send_to_helper(&mut pipe, &ToHelper::Fps(30)).unwrap();
+        let mut r = pipe.as_slice();
+        for want in [ToHelper::Want, ToHelper::Fps(30)] {
+            let (t, b) = read_msg(&mut r).unwrap().unwrap();
+            assert_eq!(ToHelper::decode(t, &b).unwrap(), want);
+        }
+        assert!(read_msg(&mut r).unwrap().is_none());
     }
 }

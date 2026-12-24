@@ -51,9 +51,12 @@ pub fn menu_items(favorites: &[String]) -> Vec<(u32, String, bool)> {
     v
 }
 
-fn taskbar_created() -> u32 {
+/// The message Explorer sends to every window once its taskbar is there (its
+/// start or restart): tray icons must be added again.
+pub fn taskbar_created() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     // SAFETY: NUL-terminated name.
-    unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) }
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) })
 }
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
