@@ -110,7 +110,12 @@ fn stage_files(
             )),
         }
     }
-    if unattended::pinned_devices(&cfg) == 0 {
+    if cfg.unattended.allow_password_only {
+        notes.push(
+            "warning: anyone who knows this PC's ID and the permanent password can connect ([unattended] allow_password_only)."
+                .into(),
+        );
+    } else if unattended::pinned_devices(&cfg) == 0 {
         notes.push(
             "warning: no trusted device with a pinned key yet. Connect once from the controller and tick \"Always allow this device\", then enable again (updates the service)."
                 .into(),

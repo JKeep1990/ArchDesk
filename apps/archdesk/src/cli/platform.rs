@@ -80,7 +80,7 @@ pub fn trust(cmd: &Command, cfg_path: &std::path::Path) -> Result<ExitCode, Stri
                 );
                 given
             };
-            if pw.trim().chars().count() < 10 {
+            if pw.trim().chars().count() < crate::unattended::PERMANENT_PW_MIN {
                 return Err("the permanent password needs at least 10 characters".into());
             }
             set_permanent_password(cfg_path, Some(pw))?;
@@ -169,6 +169,11 @@ pub fn trust(cmd: &Command, cfg_path: &std::path::Path) -> Result<ExitCode, Stri
                     "set"
                 }
             );
+            if c.unattended.allow_password_only {
+                println!(
+                    "unattended: NEW devices get in with the permanent password alone ([unattended] allow_password_only)"
+                );
+            }
             return Ok(ExitCode::SUCCESS);
         }
     }

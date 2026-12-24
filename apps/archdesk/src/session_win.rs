@@ -349,6 +349,27 @@ impl ConfigTrust {
         })
     }
 
+    /// Service, `[unattended] allow_password_only`: pins the key of a device
+    /// that has just proven the permanent password. The switch is checked
+    /// again on the file that is changed. `Err` = nothing was stored.
+    pub(crate) fn pin_new(
+        &self,
+        peer: u32,
+        key: &[u8],
+    ) -> Result<crate::unattended::NewKey, String> {
+        use crate::unattended::{NOT_PINNED, NewKey, pin_new};
+        let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = ClientConfig::load_or_create(&self.path).map_err(|e| e.to_string())?;
+        if !c.unattended.allow_password_only {
+            return Err(NOT_PINNED.into());
+        }
+        let r = pin_new(&mut c, peer, &hex(key), archdesk_config::now_ms());
+        if r == NewKey::Pinned {
+            c.save(&self.path).map_err(|e| e.to_string())?;
+        }
+        Ok(r)
+    }
+
     fn update(&self, f: impl FnOnce(&mut ClientConfig)) {
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         match ClientConfig::load_or_create(&self.path) {

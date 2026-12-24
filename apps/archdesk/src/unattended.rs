@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use archdesk_config::config::{ClientConfig, UnattendedConfig};
+use archdesk_config::config::{ClientConfig, TrustedDevice, UnattendedConfig};
 
 // ------------------------------------------------------------------ audit log
 
@@ -280,6 +280,73 @@ pub fn admit(
         return Err(("unattended access is disabled on this PC".into(), 0));
     }
     lockout.check(peer, now_ms)
+}
+
+/// Shortest permanent password (Settings, CLI, password-only logins).
+pub const PERMANENT_PW_MIN: usize = 10;
+/// Why a device without a pinned key is refused while
+/// `[unattended] allow_password_only` is off.
+pub const NOT_PINNED: &str = "not a trusted device with a pinned key";
+/// Name of the trusted entry of a device that proved the permanent password.
+pub const ADDED_BY_PASSWORD: &str = "added by password";
+
+/// May a device without a (matching) pinned key try the permanent password?
+/// Only with `[unattended] allow_password_only` and a password long enough.
+pub fn admit_new(policy: &UnattendedConfig, password: Option<&str>) -> Result<(), &'static str> {
+    if !policy.allow_password_only {
+        return Err(NOT_PINNED);
+    }
+    if password.is_none_or(|p| p.trim().chars().count() < PERMANENT_PW_MIN) {
+        return Err("permanent password too short/not set");
+    }
+    Ok(())
+}
+
+/// `peer` has an entry with a key (its own check: the presented key differs).
+pub fn has_key(cfg: &ClientConfig, peer: u32) -> bool {
+    cfg.security
+        .trusted
+        .iter()
+        .any(|d| d.id == peer && !d.key.is_empty())
+}
+
+/// What a proven permanent password did to the trusted devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewKey {
+    /// The key was stored: the next logins are key-bound.
+    Pinned,
+    /// The ID has an entry with another key: nothing was changed.
+    Changed,
+}
+
+/// Stores the authenticated key (hex) of a device that has just proven the
+/// permanent password. Never replaces a key; never grants key-only logins
+/// (an entry still without a key loses `no_password`).
+pub fn pin_new(cfg: &mut ClientConfig, peer: u32, key_hex: &str, now_ms: u64) -> NewKey {
+    let list = &mut cfg.security.trusted;
+    if list
+        .iter()
+        .any(|d| d.id == peer && d.key.eq_ignore_ascii_case(key_hex))
+    {
+        return NewKey::Pinned;
+    }
+    if list.iter().any(|d| d.id == peer && !d.key.is_empty()) {
+        return NewKey::Changed;
+    }
+    match list.iter_mut().find(|d| d.id == peer) {
+        Some(d) => {
+            d.key = key_hex.to_owned();
+            d.no_password = false;
+        }
+        None => list.push(TrustedDevice {
+            id: peer,
+            key: key_hex.to_owned(),
+            name: ADDED_BY_PASSWORD.into(),
+            added_ms: now_ms,
+            no_password: false,
+        }),
+    }
+    NewKey::Pinned
 }
 
 /// "Revoke all trusted devices": clears the allow-list; returns how many were removed.
@@ -765,6 +832,55 @@ mod tests {
         );
         assert!(!UnattendedConfig::default().reconnect_rdp_to_console);
         assert!(!UnattendedConfig::default().allow_sas);
+    }
+
+    /// Password-only logins: refused as before while the switch is off, and
+    /// without a long enough permanent password.
+    #[test]
+    fn password_only_needs_the_switch_and_a_long_password() {
+        let mut p = UnattendedConfig::default();
+        assert_eq!(admit_new(&p, Some("long-enough-pw")), Err(NOT_PINNED));
+        assert_eq!(admit_new(&p, None), Err(NOT_PINNED));
+        p.allow_password_only = true;
+        assert_eq!(admit_new(&p, Some("long-enough-pw")), Ok(()));
+        assert_eq!(admit_new(&p, Some("0123456789")), Ok(()));
+        for bad in [None, Some(""), Some("012345678"), Some("  012345678  ")] {
+            assert!(
+                admit_new(&p, bad)
+                    .unwrap_err()
+                    .contains("too short/not set")
+            );
+        }
+    }
+
+    #[test]
+    fn proven_password_pins_a_new_key_but_never_replaces_one() {
+        let (k1, k2) = ("ab".repeat(32), "cd".repeat(32));
+        let mut c = ClientConfig::default();
+        assert!(!has_key(&c, 5));
+        assert_eq!(pin_new(&mut c, 5, &k1, 77), NewKey::Pinned);
+        assert!(has_key(&c, 5));
+        let d = c.security.trusted[0].clone();
+        assert_eq!((d.id, &d.key, d.added_ms), (5, &k1, 77));
+        assert_eq!(d.name, ADDED_BY_PASSWORD);
+        assert!(!d.no_password);
+        // The same key again: one entry.
+        assert_eq!(pin_new(&mut c, 5, &k1, 78), NewKey::Pinned);
+        // Another key under the same ID: the old entry stays as it was.
+        assert_eq!(pin_new(&mut c, 5, &k2, 79), NewKey::Changed);
+        assert_eq!(c.security.trusted, vec![d]);
+        // An entry waiting for its key gets it, but not key-only access.
+        c.security.trusted.push(TrustedDevice {
+            id: 6,
+            name: "phone".into(),
+            no_password: true,
+            ..Default::default()
+        });
+        assert_eq!(pin_new(&mut c, 6, &k2, 80), NewKey::Pinned);
+        let d = &c.security.trusted[1];
+        assert_eq!((d.key.as_str(), d.name.as_str()), (k2.as_str(), "phone"));
+        assert!(!d.no_password);
+        assert_eq!(c.security.trusted.len(), 2);
     }
 
     fn run(s: &mut Supervisor, evs: &[SupIn], now: u64) -> Vec<SupOut> {

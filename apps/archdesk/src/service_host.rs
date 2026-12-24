@@ -585,13 +585,42 @@ impl HostInput for ProxyInput {
 
 // --------------------------------------------------------------- trust store
 
+/// Why the running session may go on (re-checked with the config, 2 s).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grant {
+    /// Nothing proven yet.
+    Pending,
+    /// A device with a pinned key: the ID its key is stored under.
+    Trusted(u32),
+    /// A new device that proved the permanent password; its key is pinned.
+    Added,
+    /// Proved the permanent password, but its ID has another key stored
+    /// (kept as it is): this session only.
+    KeyChanged,
+}
+
+/// Is the session of `peer` still allowed by the config on disk?
+fn still_allowed(cfg: &ClientConfig, peer: u32, grant: Grant) -> bool {
+    let open = cfg.unattended.allow_password_only;
+    cfg.unattended.allow
+        && match grant {
+            Grant::Pending => open || pinned(cfg, peer),
+            Grant::Trusted(id) if open => pinned(cfg, id),
+            Grant::Trusted(_) | Grant::Added => pinned(cfg, peer),
+            // The entry it shares the ID with was revoked: so is this one.
+            Grant::KeyChanged => open && unattended::has_key(cfg, peer),
+        }
+}
+
 /// Service trust: pinned devices + permanent password only, policy + lockout,
-/// audit of every password result. Never pins or adds devices.
+/// audit of every password result. Adds a device only through `accept_new`
+/// (`[unattended] allow_password_only`, permanent password proven).
 struct ServiceTrust {
     inner: Arc<ConfigTrust>,
     lockout: Arc<Mutex<Lockout>>,
     lockout_path: PathBuf,
     audit: unattended::Audit,
+    grant: Arc<Mutex<Grant>>,
 }
 
 impl TrustStore for ServiceTrust {
@@ -622,7 +651,43 @@ impl TrustStore for ServiceTrust {
             archdesk_config::now_ms(),
         )
     }
+    fn admit_new(&self, peer: u32, permanent: Option<&str>) -> Result<(), String> {
+        let cfg = self.inner.load();
+        let r = unattended::admit_new(&cfg.unattended, permanent);
+        if cfg.unattended.allow_password_only {
+            let (event, what) = match r {
+                Err(why) => ("refused", why),
+                Ok(()) if unattended::has_key(&cfg, peer) => (
+                    "auth",
+                    "key changed: not the pinned key of this device; permanent password required",
+                ),
+                Ok(()) => ("auth", "new device, permanent password required"),
+            };
+            self.audit.write(&AuditEntry::new(peer, event, "", what));
+        }
+        r.map_err(|why| format!("{why} (unattended host)"))
+    }
+    fn accept_new(&self, peer: u32, key: &[u8]) -> Result<(), String> {
+        let grant = match self.inner.pin_new(peer, key) {
+            Ok(unattended::NewKey::Pinned) => Grant::Added,
+            Ok(unattended::NewKey::Changed) => Grant::KeyChanged,
+            Err(e) => {
+                let why = format!("new device, permanent password: key not pinned: {e}");
+                self.audit
+                    .write(&AuditEntry::new(peer, "refused", "", &why));
+                return Err(why);
+            }
+        };
+        *lock(&self.grant) = grant;
+        Ok(())
+    }
     fn note_auth(&self, peer: u32, ok: bool) {
+        {
+            let mut g = lock(&self.grant);
+            if ok && *g == Grant::Pending {
+                *g = Grant::Trusted(peer);
+            }
+        }
         let max = self.inner.load().unattended.max_failures_per_day;
         let mut l = lock(&self.lockout);
         let suspended = l.note(peer, ok, archdesk_config::now_ms(), max);
@@ -666,6 +731,18 @@ struct Active {
     generation: u64,
     session_token: Vec<u8>,
     link: Arc<crate::session_win::Link>,
+    grant: Arc<Mutex<Grant>>,
+}
+
+/// Audit text of an accepted session.
+fn accepted_text(g: Grant) -> &'static str {
+    match g {
+        Grant::Pending | Grant::Trusted(_) => "trusted device, permanent password",
+        Grant::Added => "new device, permanent password; its key is now pinned",
+        Grant::KeyChanged => {
+            "key changed, permanent password; the pinned key is kept, this session only"
+        }
+    }
 }
 
 fn pinned(cfg: &ClientConfig, peer: u32) -> bool {
@@ -1064,6 +1141,8 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
         // Every 2 s: config reload (revocation applies to active sessions).
         if last_check.elapsed() >= Duration::from_secs(2) {
             last_check = Instant::now();
+            // Read before the config: a key pinned meanwhile is then in it.
+            let grant = active.as_ref().map(|a| *lock(&a.grant));
             let t = mtime(&cfg_path);
             if t != cfg_time {
                 cfg_time = t;
@@ -1071,8 +1150,8 @@ pub fn run(cfg_path: PathBuf, ctrl: Receiver<Ctrl>) {
                 *lock(&lockout) = Lockout::load(&lockout_path);
                 tracing::info!("service config reloaded");
             }
-            if let Some(a) = &active
-                && (!pinned(&cfg, a.peer.get()) || !cfg.unattended.allow)
+            if let (Some(a), Some(g)) = (&active, grant)
+                && !still_allowed(&cfg, a.peer.get(), g)
             {
                 audit.write(&AuditEntry::new(
                     a.peer.get(),
@@ -1188,11 +1267,17 @@ fn on_incoming(
             connect_reject::Reason::Declined,
         );
     }
-    if !pinned(cfg, peer) {
-        return refuse(
-            "not a trusted device with a pinned key",
-            connect_reject::Reason::Declined,
-        );
+    if !pinned(cfg, peer)
+        && let Err(why) = unattended::admit_new(
+            &cfg.unattended,
+            cfg.unattended
+                .allow_password_only
+                .then(|| config_trust.permanent_password())
+                .flatten()
+                .as_deref(),
+        )
+    {
+        return refuse(why, connect_reject::Reason::Declined);
     }
     let Ok(from) = DeviceId::from_u32(peer) else {
         return refuse("bad device id", connect_reject::Reason::Declined);
@@ -1237,12 +1322,15 @@ fn on_incoming(
     *lock(&bus.clip) = clip_allowed(cfg).then_some(ToHelper::ClipStart {
         max_bytes: clip_max,
     });
+    let grant = Arc::new(Mutex::new(Grant::Pending));
     let trust = Arc::new(ServiceTrust {
         inner: Arc::clone(config_trust),
         lockout: Arc::clone(lockout),
         lockout_path: lockout_path.to_path_buf(),
         audit: audit.clone(),
+        grant: Arc::clone(&grant),
     });
+    let g2 = Arc::clone(&grant);
     let a2 = audit.clone();
     let tx2 = tx.clone();
     let grants = grants_text(cfg);
@@ -1258,7 +1346,7 @@ fn on_incoming(
                     peer,
                     "accepted",
                     "",
-                    &format!("trusted device, permanent password; {grants}"),
+                    &format!("{}; {grants}", accepted_text(*lock(&g2))),
                 ));
                 if let Some(old) = replaced.lock().ok().and_then(|mut o| o.take()) {
                     a2.write(&AuditEntry::new(
@@ -1379,6 +1467,7 @@ fn on_incoming(
         generation,
         session_token: r.session_token.clone(),
         link,
+        grant,
     });
     Ok(cands)
 }
@@ -1441,6 +1530,145 @@ mod tests {
         assert!(at(|m| matches!(m, ToHelper::Want)).expect("a picture asked for") > opened);
         assert!(at(|m| matches!(m, ToHelper::Audio(false))).expect("quiet") < opened);
         assert!(at(|m| matches!(m, ToHelper::Bitrate(_))).is_none());
+    }
+
+    const PW: &str = "Permanent-Pass-1";
+    const PEER: u32 = 123_456_782;
+
+    /// A service trust store on a fresh config file.
+    fn service_trust(name: &str, open: bool, pw: Option<&str>) -> (PathBuf, ServiceTrust) {
+        let dir =
+            std::env::temp_dir().join(format!("archdesk-svctrust-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ArchDesk.toml");
+        let mut cfg = ClientConfig::default();
+        cfg.unattended.allow_password_only = open;
+        cfg.save(&path).unwrap();
+        crate::session_win::set_permanent_password(&path, pw).unwrap();
+        let t = ServiceTrust {
+            inner: ConfigTrust::new(path),
+            lockout: Arc::default(),
+            lockout_path: dir.join(unattended::LOCKOUT_FILE),
+            audit: unattended::Audit::new(dir.join(unattended::AUDIT_FILE)),
+            grant: Arc::new(Mutex::new(Grant::Pending)),
+        };
+        (dir, t)
+    }
+
+    fn audit_text(t: &ServiceTrust) -> String {
+        std::fs::read_to_string(t.audit.path()).unwrap_or_default()
+    }
+
+    /// Switch off: refused with the same reason as ever, nothing is stored
+    /// even if the later step is reached.
+    #[test]
+    fn password_only_off_refuses_new_devices() {
+        let (dir, t) = service_trust("off", false, Some(PW));
+        let pw = t.permanent_password();
+        assert_eq!(
+            t.admit_new(PEER, pw.as_deref()).unwrap_err(),
+            "not a trusted device with a pinned key (unattended host)"
+        );
+        assert!(audit_text(&t).is_empty(), "no new audit lines");
+        assert!(t.accept_new(PEER, &[7; 32]).is_err());
+        t.pin(PEER, &[7; 32]);
+        t.add(PEER, &[7; 32]);
+        assert!(t.inner.load().security.trusted.is_empty());
+        assert_eq!(*lock(&t.grant), Grant::Pending);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn proven_password_pins_the_new_device() {
+        let (dir, t) = service_trust("on", true, Some(PW));
+        let pw = t.permanent_password();
+        t.admit_new(PEER, pw.as_deref()).unwrap();
+        assert!(t.inner.load().security.trusted.is_empty(), "not yet proven");
+        t.accept_new(PEER, &[7; 32]).unwrap();
+        t.note_auth(PEER, true);
+        assert_eq!(*lock(&t.grant), Grant::Added);
+        let cfg = t.inner.load();
+        let d = &cfg.security.trusted[0];
+        assert_eq!(d.name, unattended::ADDED_BY_PASSWORD);
+        assert!(pinned(&cfg, PEER) && !d.no_password);
+        assert_eq!(t.find_key(&[7; 32]), Some(PEER));
+        assert!(!t.key_only(PEER));
+        assert!(audit_text(&t).contains("new device, permanent password"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wrong_passwords_of_new_devices_lock_out_and_never_pin() {
+        let (dir, t) = service_trust("wrong", true, Some(PW));
+        for _ in 0..5 {
+            t.note_auth(PEER, false);
+        }
+        assert!(t.admit(PEER).is_err(), "backoff after 5");
+        for _ in 5..20 {
+            t.note_auth(PEER, false);
+        }
+        assert!(lock(&t.lockout).is_suspended(PEER));
+        assert!(t.inner.load().security.trusted.is_empty());
+        assert!(audit_text(&t).contains("wrong permanent password"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_changed_key_is_audited_and_never_replaces_the_pinned_one() {
+        let (dir, t) = service_trust("changed", true, Some(PW));
+        t.accept_new(PEER, &[7; 32]).unwrap();
+        let before = t.inner.load().security;
+        *lock(&t.grant) = Grant::Pending;
+        let pw = t.permanent_password();
+        t.admit_new(PEER, pw.as_deref()).unwrap();
+        t.accept_new(PEER, &[8; 32]).unwrap();
+        t.note_auth(PEER, true);
+        assert_eq!(*lock(&t.grant), Grant::KeyChanged);
+        assert_eq!(t.inner.load().security, before);
+        assert_eq!(t.find_key(&[8; 32]), None);
+        assert!(audit_text(&t).contains("key changed"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn password_only_needs_a_long_permanent_password() {
+        for (name, pw) in [("none", None), ("short", Some("012345678"))] {
+            let (dir, t) = service_trust(name, true, pw);
+            let p = t.permanent_password();
+            assert!(
+                t.admit_new(PEER, p.as_deref())
+                    .unwrap_err()
+                    .contains("too short/not set")
+            );
+            assert!(audit_text(&t).contains("permanent password too short/not set"));
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// The 2 s re-check: a new device is not cut off while it logs in, and
+    /// loses access with the switch (key changed) or its entry (pinned).
+    #[test]
+    fn running_sessions_follow_the_switch_and_the_entries() {
+        let mut c = ClientConfig::default();
+        assert!(!still_allowed(&c, PEER, Grant::Pending));
+        c.unattended.allow_password_only = true;
+        assert!(still_allowed(&c, PEER, Grant::Pending));
+        assert!(!still_allowed(&c, PEER, Grant::Added), "entry revoked");
+        assert!(!still_allowed(&c, PEER, Grant::KeyChanged));
+        unattended::pin_new(&mut c, PEER, &"ab".repeat(32), 1);
+        for g in [Grant::Added, Grant::KeyChanged, Grant::Trusted(PEER)] {
+            assert!(still_allowed(&c, PEER, g), "{g:?}");
+        }
+        // A pinned key under another ID counts with its own entry.
+        assert!(still_allowed(&c, 5, Grant::Trusted(PEER)));
+        assert!(!still_allowed(&c, PEER, Grant::Trusted(5)));
+        c.unattended.allow_password_only = false;
+        assert!(still_allowed(&c, PEER, Grant::Added), "key-bound by now");
+        assert!(still_allowed(&c, PEER, Grant::Trusted(PEER)));
+        assert!(!still_allowed(&c, PEER, Grant::KeyChanged));
+        c.unattended.allow = false;
+        assert!(!still_allowed(&c, PEER, Grant::Added));
     }
 
     /// Unattended clipboard follows [unattended] allow_clipboard and

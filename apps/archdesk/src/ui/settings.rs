@@ -131,6 +131,7 @@ const LOCKOUT: Id = 198;
 const UA_FILES: Id = 220;
 const UA_CLIP: Id = 221;
 const UA_CHAT: Id = 222;
+const UA_PW_ONLY: Id = 226;
 const HIDE_CAP: Id = 223;
 const HIDE_CALLS: Id = 225;
 const CLIP_SYNC: Id = 200;
@@ -398,7 +399,7 @@ impl SettingsModel {
         c.files.speed_limit_kbps = num(&self.speed, S::SpeedLimit, 0..=10_000_000)?;
         if !self.perm_pw.is_empty() {
             let n = archdesk_session::crypto::normalize_password(&self.perm_pw);
-            if n.chars().count() < 10 {
+            if n.chars().count() < crate::unattended::PERMANENT_PW_MIN {
                 return Err(tr(S::UaNoPassword).into());
             }
             let blob = crate::identity::protect(n.as_bytes())?;
@@ -445,6 +446,7 @@ impl SettingsModel {
             UA_FILES => c.unattended.allow_files,
             UA_CLIP => c.unattended.allow_clipboard,
             UA_CHAT => c.unattended.allow_chat,
+            UA_PW_ONLY => c.unattended.allow_password_only,
             HIDE_CAP => c.security.hide_from_capture,
             HIDE_CALLS => c.security.hide_call_windows,
             AUTOSTART => crate::autostart::enabled(),
@@ -490,6 +492,7 @@ impl SettingsModel {
             UA_FILES => c.unattended.allow_files = on,
             UA_CLIP => c.unattended.allow_clipboard = on,
             UA_CHAT => c.unattended.allow_chat = on,
+            UA_PW_ONLY => c.unattended.allow_password_only = on,
             HIDE_CAP => c.security.hide_from_capture = on,
             HIDE_CALLS => c.security.hide_call_windows = on,
             PRESENCE => c.ui.presence_visible = on,
@@ -1517,6 +1520,10 @@ impl SettingsWin {
                             row(t(S::UaAllowShort), self.toggle(UA_ALLOW))
                                 .desc(t(S::UaAllowDesc))
                                 .tip(S::TipUaAllow),
+                            row(t(S::UaPwOnlyShort), self.toggle(UA_PW_ONLY))
+                                .desc(t(S::UaPwOnlyDesc))
+                                .tip(S::TipUaPwOnly)
+                                .dep(ua, S::DepUa),
                             row(t(S::UaNotifyShort), self.toggle(UA_NOTIFY))
                                 .desc(t(S::UaNotifyDesc))
                                 .tip(S::TipUaNotify)
@@ -2138,9 +2145,9 @@ impl SettingsWin {
                 }
             }
             A_SHARE | A_RECV | A_MIC | UA_ALLOW | UA_NOTIFY | UA_CURTAIN | UA_RDP | UA_FILES
-            | UA_CLIP | UA_CHAT | HIDE_CAP | HIDE_CALLS | SHOT_CLIP | CLIP_SYNC | CLIP_SEND
-            | CLIP_RECV | F_STRONG | TRAY | PRESENCE | AUTOSTART | C_RING | C_DND | C_MUTED
-            | C_NOTIFIER | UPD_AUTO => {
+            | UA_CLIP | UA_CHAT | UA_PW_ONLY | HIDE_CAP | HIDE_CALLS | SHOT_CLIP | CLIP_SYNC
+            | CLIP_SEND | CLIP_RECV | F_STRONG | TRAY | PRESENCE | AUTOSTART | C_RING | C_DND
+            | C_MUTED | C_NOTIFIER | UPD_AUTO => {
                 self.m.flip(id);
                 self.m.toggle_at = Some((id, now));
                 h.animate();
@@ -2355,7 +2362,12 @@ impl SettingsWin {
             return None;
         }
         let n = crate::unattended::pinned_devices(&self.m.base).to_string();
-        if !ask(hwnd, &trf(S::UaDevices, &[&n])) {
+        let text = if self.m.base.unattended.allow_password_only {
+            S::UaDevicesPw
+        } else {
+            S::UaDevices
+        };
+        if !ask(hwnd, &trf(text, &[&n])) {
             return None;
         }
         let sas = ask(hwnd, tr(S::UaSas));
@@ -2654,6 +2666,32 @@ mod service_row_tests {
         // "stopping" only counts while pending.
         m.set_service(Svc::Running, true, Some(true), IMAGE);
         assert!(!m.svc_stopping);
+    }
+
+    /// "New devices by password": off by default, saved with the config, and
+    /// disabled with the reason while unattended sessions are off.
+    #[test]
+    fn password_only_row_follows_the_config() {
+        let state = |w: &SettingsWin| {
+            w.sections()
+                .into_iter()
+                .flat_map(|s| s.2)
+                .find_map(|r| match r.ctl {
+                    Ctl::Toggle(UA_PW_ONLY, on) => Some((on, r.enabled, r.tip.clone())),
+                    _ => None,
+                })
+                .expect("password-only row")
+        };
+        let mut w = demo(4);
+        w.m.cfg.unattended = Default::default();
+        let tip = Some(tr(S::TipUaPwOnly).to_owned());
+        assert_eq!(state(&w), (false, true, tip.clone()));
+        w.m.flip(UA_PW_ONLY);
+        assert!(w.m.cfg.unattended.allow_password_only);
+        assert_eq!(state(&w), (true, true, tip));
+        w.m.cfg.unattended.allow = false;
+        assert_eq!(state(&w).2, Some(tr(S::DepUa).to_owned()));
+        assert!(!state(&w).1);
     }
 
     /// The Security tab rows: toggle state and the Remove row's enabled state.

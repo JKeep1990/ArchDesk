@@ -213,6 +213,10 @@ pub struct UnattendedConfig {
     pub allow_sas: bool,
     /// Wrong permanent passwords per trusted device per 24 h before it is suspended.
     pub max_failures_per_day: u32,
+    /// Opt-in: a device without a pinned key gets in by proving the permanent
+    /// password alone (nobody is asked); its key is then pinned. Off: only
+    /// devices with a pinned key are let in.
+    pub allow_password_only: bool,
     /// Trusted devices may use the file manager / clipboard / chat in
     /// unattended sessions (still subject to `[permissions]`).
     pub allow_files: bool,
@@ -229,6 +233,7 @@ impl Default for UnattendedConfig {
             reconnect_rdp_to_console: false,
             allow_sas: false,
             max_failures_per_day: 20,
+            allow_password_only: false,
             allow_files: true,
             allow_clipboard: true,
             allow_chat: true,
@@ -658,6 +663,22 @@ mod tests {
         let set: ClientConfig =
             toml::from_str("[server]\nurl = \"wss://desk.example.org/archdesk/ws\"\n").unwrap();
         assert_eq!(set.server.url, "wss://desk.example.org/archdesk/ws");
+    }
+
+    /// Password-only logins are opt-in; a file written before the key existed
+    /// loads with the switch off.
+    #[test]
+    fn password_only_logins_are_off_by_default() {
+        assert!(!ClientConfig::default().unattended.allow_password_only);
+        let old: ClientConfig =
+            toml::from_str("[unattended]\nallow = true\nmax_failures_per_day = 7\n").unwrap();
+        assert!(!old.unattended.allow_password_only);
+        assert_eq!(old.unattended.max_failures_per_day, 7);
+        let on: ClientConfig =
+            toml::from_str("[unattended]\nallow_password_only = true\n").unwrap();
+        assert!(on.unattended.allow_password_only && on.unattended.allow);
+        let back: ClientConfig = toml::from_str(&on.to_toml()).unwrap();
+        assert!(back.unattended.allow_password_only);
     }
 
     /// Effective server: configured URL wins, else the built-in default,

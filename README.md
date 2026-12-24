@@ -31,7 +31,7 @@ ArchDesk is for accessing computers you own or administer, or for helping
 someone who asked for it and is present. Every attended session needs the
 host's password **and** an on-screen consent on the host (with a "view only"
 choice); unattended access must be switched on by an administrator of that PC
-for specific trusted devices, identified by their keys.
+for specific trusted devices, identified by their keys. An administrator can additionally allow new devices to sign in with the permanent password alone (off by default; the device's key is then pinned after the first login).
 
 Do not use ArchDesk to access a computer without its owner's informed consent:
 that is illegal in most countries. Scammers often pose as "support" and ask

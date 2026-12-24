@@ -136,18 +136,35 @@ impl Session {
                     && !self.pin_needed
                     && self.peer_key_only
                     && self.cfg.trust.as_ref().is_some_and(|t| t.key_only(peer));
-                if let Some(t) = self.cfg.trust.clone() {
-                    let refuse = if t.unattended()
-                        && (!self.trusted
-                            || self.pin_needed
-                            || (!self.key_only_auth
-                                && t.permanent_password().is_none_or(|p| p.is_empty())))
-                    {
-                        Some((
-                            peer::session_rejected::Reason::Declined,
-                            "not a trusted device with a pinned key (unattended host)".to_owned(),
-                            0,
-                        ))
+                let unattended = trust.as_ref().is_some_and(|t| t.unattended());
+                let new_device = unattended && (!self.trusted || self.pin_needed);
+                // Read once: what is checked here is what the PAKE uses.
+                let permanent =
+                    if !self.key_only_auth && (self.trusted || self.pin_needed || unattended) {
+                        trust
+                            .as_ref()
+                            .and_then(|t| t.permanent_password())
+                            .filter(|p| !p.is_empty())
+                    } else {
+                        None
+                    };
+                if let Some(t) = trust {
+                    let declined = |why: String| {
+                        let reason = peer::session_rejected::Reason::Declined;
+                        Some((reason, why, 0))
+                    };
+                    let refuse = if new_device {
+                        match t.admit_new(peer, permanent.as_deref()) {
+                            Err(why) => declined(why),
+                            Ok(()) if permanent.is_none() => {
+                                declined("permanent password not set (unattended host)".into())
+                            }
+                            Ok(()) => t.admit(peer).err().map(|(why, ms)| {
+                                (peer::session_rejected::Reason::LockedOut, why, ms)
+                            }),
+                        }
+                    } else if unattended && !self.key_only_auth && permanent.is_none() {
+                        declined(NOT_PINNED_UNATTENDED.into())
                     } else if self.trusted {
                         t.admit(peer)
                             .err()
@@ -165,18 +182,17 @@ impl Session {
                         return Ok(());
                     }
                 }
+                self.new_device = new_device;
+                if new_device {
+                    // `accept_new` pins (or not) once the password is proven.
+                    self.pin_needed = false;
+                }
                 let password = if self.key_only_auth {
                     tracing::info!(peer, "trusted device, key only (no password)");
                     KEY_ONLY_SECRET.to_owned()
-                } else if self.trusted || self.pin_needed {
-                    self.cfg
-                        .trust
-                        .as_ref()
-                        .and_then(|t| t.permanent_password())
-                        .filter(|p| !p.is_empty())
-                        .unwrap_or_else(|| self.cfg.password.clone())
                 } else {
-                    self.cfg.password.clone()
+                    // Trusted, unpinned and unattended logins: the permanent one.
+                    permanent.unwrap_or_else(|| self.cfg.password.clone())
                 };
                 begin_attempt(&remote, self.trusted, now);
                 let pake = Pake::start(&password, &hh);
@@ -203,9 +219,13 @@ impl Session {
                     .map(|t| t.remote_static.clone())
                     .unwrap_or_default();
                 note_password(&key, self.trusted, ok);
-                if self.trusted
+                let mut refused = None;
+                if (self.trusted || self.new_device)
                     && let Some(t) = self.cfg.trust.as_ref()
                 {
+                    if ok && self.new_device {
+                        refused = t.accept_new(self.trust_peer, &key).err();
+                    }
                     t.note_auth(self.trust_peer, ok);
                 }
                 if !ok {
@@ -216,18 +236,28 @@ impl Session {
                     self.end("wrong password");
                     return Ok(());
                 }
+                if let Some(why) = refused {
+                    self.send_ctrl(Pb::SessionRejected(peer::SessionRejected {
+                        reason: peer::session_rejected::Reason::Declined as i32,
+                        retry_after_ms: 0,
+                    }));
+                    self.end(&why);
+                    return Ok(());
+                }
                 let mac = self
                     .confirm
                     .as_ref()
                     .map(|k| k.host.clone())
                     .unwrap_or_default();
                 self.send_ctrl(Pb::PakeConfirm(peer::PakeConfirm { mac }));
-                if self.trusted {
+                if self.trusted || self.new_device {
                     let peer = self.trust_peer;
-                    tracing::info!(
-                        peer,
-                        "auto-accepted trusted device {peer} (no consent dialog)"
-                    );
+                    let who = if self.new_device {
+                        "new device by the permanent password"
+                    } else {
+                        "trusted device"
+                    };
+                    tracing::info!(peer, "auto-accepted {who} {peer} (no consent dialog)");
                     self.status(Status::AutoAccepted);
                     self.phase = Phase::Consent;
                     let _ = self.tx.send(Ev::Consent(ConsentAnswer {

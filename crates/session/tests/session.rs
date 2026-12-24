@@ -72,6 +72,10 @@ struct MemTrust {
     refuse: Mutex<Option<String>>,
     auth: Mutex<Vec<(u32, bool)>>,
     key_only: AtomicBool,
+    /// Unattended: devices without a pinned key may try the permanent password.
+    password_only: AtomicBool,
+    /// `accept_new` calls (password proven).
+    proven: Mutex<Vec<Vec<u8>>>,
 }
 
 impl TrustStore for MemTrust {
@@ -103,6 +107,26 @@ impl TrustStore for MemTrust {
             Some(w) => Err((w, 1000)),
             None => Ok(()),
         }
+    }
+    fn admit_new(&self, _peer: u32, permanent: Option<&str>) -> Result<(), String> {
+        if self.password_only.load(Ordering::Relaxed) {
+            assert_eq!(
+                permanent,
+                Some(self.permanent.as_str()).filter(|p| !p.is_empty())
+            );
+            Ok(())
+        } else {
+            Err("not a trusted device with a pinned key (unattended host)".into())
+        }
+    }
+    fn accept_new(&self, peer: u32, key: &[u8]) -> Result<(), String> {
+        self.proven.lock().unwrap().push(key.to_vec());
+        let mut d = self.devices.lock().unwrap();
+        let k = d.entry(peer).or_default();
+        if k.is_empty() {
+            *k = key.to_vec();
+        }
+        Ok(())
     }
     fn note_auth(&self, peer: u32, ok: bool) {
         self.auth.lock().unwrap().push((peer, ok));
@@ -1998,6 +2022,79 @@ fn unattended_host_needs_pinned_key_and_policy() {
     *trust.refuse.lock().unwrap() = Some("device suspended".into());
     let (st, _) = run("permanent-pass-1");
     assert!(ended(&st, "suspended"), "{st:?}");
+}
+
+/// Unattended host with password-only logins (opt-in): a device without a
+/// pinned key gets in by proving the permanent password, without a dialog,
+/// and is handed to `accept_new` only then; a wrong password is
+/// counted; another key under a pinned ID does not replace it; a lockout and
+/// a missing password refuse it before PAKE.
+#[test]
+fn unattended_password_only_login_needs_the_permanent_password() {
+    let trust = Arc::new(MemTrust {
+        permanent: "Permanent-Pass-1".into(),
+        unattended: AtomicBool::new(true),
+        password_only: AtomicBool::new(true),
+        ..Default::default()
+    });
+    let peer = 123_456_782u32;
+    let run = |trust: &Arc<MemTrust>, secret: [u8; 32], pw: &str| -> Status {
+        let shh = Arc::new(Shared {
+            trust: Some(Arc::clone(trust)),
+            ..Default::default()
+        });
+        let shc = Arc::new(Shared {
+            ctrl_secret: Some(secret),
+            ..Default::default()
+        });
+        let st = pair_run(Arc::clone(&shh), shc, "one-time", pw);
+        assert!(!shh.asked.load(Ordering::Relaxed), "nobody to ask");
+        st
+    };
+    let ended = |st: &Status, what: &str| matches!(st, Status::Ended(w) if w.contains(what));
+    let public = |s: &[u8; 32]| archdesk_session::crypto::x25519_public(s).to_vec();
+    let phone = key();
+    // 1. Wrong password (the one-time one too): counted, nothing pinned.
+    for pw in ["wrong-password-x", "one-time"] {
+        let st = run(&trust, phone, pw);
+        assert!(ended(&st, "wrong password"), "{st:?}");
+    }
+    assert_eq!(*trust.auth.lock().unwrap(), [(peer, false), (peer, false)]);
+    assert!(trust.proven.lock().unwrap().is_empty());
+    assert!(trust.lookup(peer).is_none());
+    // 2. The permanent password: in, with its own key pinned.
+    let st = run(&trust, phone, "permanent-pass-1");
+    assert!(matches!(st, Status::Active { .. }), "{st:?}");
+    assert_eq!(*trust.proven.lock().unwrap(), [public(&phone)]);
+    assert_eq!(trust.lookup(peer), Some(public(&phone)));
+    assert_eq!(trust.auth.lock().unwrap().last(), Some(&(peer, true)));
+    // 3. From now on it is an ordinary trusted device, also with the switch off.
+    trust.password_only.store(false, Ordering::Relaxed);
+    let st = run(&trust, phone, "permanent-pass-1");
+    assert!(matches!(st, Status::Active { .. }), "{st:?}");
+    assert_eq!(trust.proven.lock().unwrap().len(), 1);
+    // 4. Another key under the same ID: refused while off; on = let in by the
+    //    password, the pinned key stays.
+    let other = key();
+    let st = run(&trust, other, "permanent-pass-1");
+    assert!(ended(&st, "declined"), "{st:?}");
+    trust.password_only.store(true, Ordering::Relaxed);
+    let st = run(&trust, other, "permanent-pass-1");
+    assert!(matches!(st, Status::Active { .. }), "{st:?}");
+    assert_eq!(trust.lookup(peer), Some(public(&phone)));
+    // 5. The lockout of the host applies to new devices.
+    *trust.refuse.lock().unwrap() = Some("device suspended".into());
+    let st = run(&trust, other, "permanent-pass-1");
+    assert!(ended(&st, "locked out"), "{st:?}");
+    // 6. No permanent password: never the session's own (one-time) password.
+    let none = Arc::new(MemTrust {
+        unattended: AtomicBool::new(true),
+        password_only: AtomicBool::new(true),
+        ..Default::default()
+    });
+    let st = run(&none, key(), "one-time");
+    assert!(ended(&st, "declined"), "{st:?}");
+    assert!(none.auth.lock().unwrap().is_empty());
 }
 
 #[test]

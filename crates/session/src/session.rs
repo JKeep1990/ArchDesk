@@ -324,7 +324,8 @@ pub trait TrustStore: Send + Sync {
     fn permanent_password(&self) -> Option<String>;
     /// Unattended host (Windows service, nobody to ask): only trusted devices
     /// with a pinned key and the permanent password get a password attempt;
-    /// everything else is rejected before PAKE (ARCHITECTURE §5.6).
+    /// everything else is rejected before PAKE (ARCHITECTURE §5.6), unless
+    /// [`TrustStore::admit_new`] opts in.
     fn unattended(&self) -> bool {
         false
     }
@@ -333,7 +334,19 @@ pub trait TrustStore: Send + Sync {
     fn admit(&self, _peer: u32) -> Result<(), (String, u32)> {
         Ok(())
     }
-    /// Result of a trusted device's password check (persistent lockout).
+    /// Unattended host only: may `peer`, whose authenticated key is not a
+    /// pinned one, try the permanent password (`None` = not set)?
+    /// `Err(reason)` = refused before PAKE (the default).
+    fn admit_new(&self, _peer: u32, _permanent: Option<&str>) -> Result<(), String> {
+        Err(NOT_PINNED_UNATTENDED.into())
+    }
+    /// The device let through by [`TrustStore::admit_new`] has just proven the
+    /// permanent password with `key`: pin it, or refuse with `Err(reason)`.
+    fn accept_new(&self, _peer: u32, _key: &[u8]) -> Result<(), String> {
+        Err(NOT_PINNED_UNATTENDED.into())
+    }
+    /// Password result of a trusted device, or of one let through by
+    /// [`TrustStore::admit_new`] (persistent lockout).
     fn note_auth(&self, _peer: u32, _ok: bool) {}
     /// Is `peer` still allowed (revocation check for active sessions)?
     fn still_trusted(&self, peer: u32) -> bool {
@@ -347,6 +360,9 @@ pub trait TrustStore: Send + Sync {
     /// The consent dialog's "...and without password".
     fn set_key_only(&self, _peer: u32, _on: bool) {}
 }
+
+/// Why an unattended host refuses a device without a pinned key.
+const NOT_PINNED_UNATTENDED: &str = "not a trusted device with a pinned key (unattended host)";
 
 /// Frames the viewer may be behind (0.75 s at 60 fps) before it is made to
 /// skip ahead.
@@ -870,6 +886,9 @@ struct Session {
     // trust
     trusted: bool,
     pin_needed: bool,
+    /// Unattended host: no pinned key, allowed to try the permanent password
+    /// ([`TrustStore::admit_new`]); no consent dialog.
+    new_device: bool,
     input_allowed: bool,
     scale: u32,
     // chat / files
@@ -1141,6 +1160,7 @@ impl Session {
             last_cursor_poll: now,
             trusted: false,
             pin_needed: false,
+            new_device: false,
             input_allowed: true,
             scale: 100,
             arq_bs: ArqSend::new(CH_BULK),

@@ -297,6 +297,7 @@ strings! {
     UaPwHint => "(≥ 10 characters; empty = keep)", "(≥ 10 символов; пусто = не менять)";
     UaNoPassword => "Set a permanent password (at least 10 characters) first.", "Сначала задайте постоянный пароль (не меньше 10 символов).";
     UaDevices => "Trusted devices with a pinned key: {0}\r\n\r\nOnly these devices can connect without anyone at this PC, and only with the permanent password. Add a device by connecting from it once and ticking “Always allow this device”.\r\n\r\nContinue?", "Доверенных устройств с закреплённым ключом: {0}\r\n\r\nТолько они смогут подключаться без человека у ПК, и только с постоянным паролем. Устройство добавляется галочкой «Всегда разрешать этому устройству» при обычном подключении.\r\n\r\nПродолжить?";
+    UaDevicesPw => "Trusted devices with a pinned key: {0}\r\n\r\nWARNING: “New devices by password” is on. Anyone who knows this PC's ID and the permanent password can connect without anyone at this PC.\r\n\r\nContinue?", "Доверенных устройств с закреплённым ключом: {0}\r\n\r\nВНИМАНИЕ: включён вход новых устройств по паролю. Любой, кто знает ID этого ПК и постоянный пароль, сможет подключиться без человека у ПК.\r\n\r\nПродолжить?";
     UaSas => "Allow the controller to send Ctrl+Alt+Del?\r\n\r\nThis sets the Windows policy SoftwareSASGeneration (services may simulate the secure attention sequence) while unattended access is installed; it is restored on removal.", "Разрешить контроллеру отправлять Ctrl+Alt+Del?\r\n\r\nБудет установлена политика Windows SoftwareSASGeneration (службы могут имитировать Ctrl+Alt+Del), пока установлен неконтролируемый доступ; при удалении она восстанавливается.";
     UaDone => "Result:\r\n\r\n{0}", "Результат:\r\n\r\n{0}";
     UaRevokeAsk => "Remove ALL trusted devices? Active unattended sessions end immediately.", "Удалить ВСЕ доверенные устройства? Активные сеансы без присутствия завершатся сразу.";
@@ -352,6 +353,9 @@ strings! {
     UaRemove => "Remove the service", "Удалить службу";
     UaAllowShort => "Allow unattended sessions", "Сеансы без присутствия";
     UaAllowDesc => "Trusted devices with the permanent password", "Доверенные устройства с постоянным паролем";
+    UaPwOnlyShort => "New devices by password", "Новые устройства по паролю";
+    UaPwOnlyDesc => "The permanent password alone is enough", "Достаточно постоянного пароля";
+    TipUaPwOnly => "Warning: anyone who knows the ID and the permanent password can connect. The device is then remembered as trusted. Applies when the service is turned on again.", "Внимание: подключится любой, кто знает ID и постоянный пароль. Устройство запоминается как доверенное. Действует после повторного включения службы.";
     UaNotifyShort => "Notify the local user", "Уведомлять пользователя ПК";
     UaNotifyDesc => "When an unattended session starts", "О начале сеанса без присутствия";
     UaCurtainShort => "Privacy curtain", "Шторка приватности";
