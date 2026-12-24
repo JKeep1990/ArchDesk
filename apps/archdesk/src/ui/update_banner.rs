@@ -438,6 +438,7 @@ mod tests {
     /// hint while a session or a call runs.
     #[test]
     fn banner_follows_the_phase_and_is_disabled_while_busy() {
+        let _g = crate::ui::tests::ui_guard();
         set_lang(Lang::En);
         for p in [Phase::Idle, Phase::Checking, Phase::UpToDate] {
             assert_eq!(banner(&st(p), false), None);
@@ -511,6 +512,7 @@ mod tests {
 
     #[test]
     fn about_status_text() {
+        let _g = crate::ui::tests::ui_guard();
         set_lang(Lang::En);
         let now = 10 * 60_000;
         assert_eq!(
@@ -529,6 +531,7 @@ mod tests {
     /// A check result never replaces a running download or a ready file.
     #[test]
     fn check_results_keep_running_steps() {
+        let _g = crate::ui::tests::ui_guard();
         let mut s = st(Phase::Downloading {
             version: "9.1.0".into(),
             done: 1,

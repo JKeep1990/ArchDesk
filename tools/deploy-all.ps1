@@ -277,10 +277,17 @@ if (-not $NoVerify) {
     $o = Join-Path $d 'deploy_nodes.txt'; cmd /c "`"$exe`" --server $($cfg.serverUrl) --nodes > `"$o`" 2>&1"; Get-Content -LiteralPath $o | Select-Object -First 4 | Out-Host
     if ($cfg.controllerTargetId) {
       $log = Join-Path $d 'deploy_session.log'
-      $p = Start-Process -FilePath $exe -ArgumentList '--server', $cfg.serverUrl, '--connect', $cfg.controllerTargetId, '--stats', '--seconds', '12' -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
-      $p.WaitForExit(90000) | Out-Null
-      $all = Get-Content -LiteralPath $log, "$log.err" -ErrorAction SilentlyContinue
-      $st = @($all | Where-Object { $_ -match '^\[stats\]' })
+      # A login right after the --nodes login of the same ID is cut by the server (WinHTTP 12030):
+      # wait a few seconds, and try once more if the first attempt still fails.
+      $st = @()
+      foreach ($try in 1..2) {
+        Start-Sleep -Seconds 5
+        $p = Start-Process -FilePath $exe -ArgumentList '--server', $cfg.serverUrl, '--connect', $cfg.controllerTargetId, '--stats', '--seconds', '12' -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
+        $p.WaitForExit(90000) | Out-Null
+        $all = Get-Content -LiteralPath $log, "$log.err" -ErrorAction SilentlyContinue
+        $st = @($all | Where-Object { $_ -match '^\[stats\]' })
+        if ($st.Count -ge 3) { break }
+      }
       if ($st.Count -lt 3) { Write-Host ($all | Select-Object -First 6 | Out-String); throw 'regression session produced no stats (host offline or connect failed)' }
       Write-Host ("session OK: " + (($st[-1] -replace '^\[stats\] \d+ ', '') -replace ' dropped=.*', ''))
     }

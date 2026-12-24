@@ -10,10 +10,18 @@ use super::*;
 use crate::strings::{Lang, set_lang};
 use archdesk_proto::DeviceId;
 
+/// The UI language, theme and window classes are process-wide: tests that
+/// build windows or change them run one at a time.
+pub(crate) fn ui_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Builds every window hidden and tears it down (no message loop): catches
 /// control-creation and layout panics without showing anything.
 #[test]
 fn windows_build_and_destroy() {
+    let _g = ui_guard();
     let dir = std::env::temp_dir().join(format!("archdesk-ui-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let paths = Paths {
@@ -159,6 +167,7 @@ fn check_scene(name: &str, sc: &Scene, s: Scale, errs: &mut Vec<String>) {
 /// All screens, both themes, both languages, 100-200 %.
 #[test]
 fn layout_invariants() {
+    let _g = ui_guard();
     let mut errs = Vec::new();
     for lang in [Lang::En, Lang::Ru] {
         set_lang(lang);
@@ -188,6 +197,7 @@ fn layout_invariants() {
 /// shares its left edge; nothing breaks at the minimum size.
 #[test]
 fn main_edges_and_min_size() {
+    let _g = ui_guard();
     use main_win::*;
     for lang in [Lang::En, Lang::Ru] {
         set_lang(lang);
@@ -261,6 +271,7 @@ fn main_edges_and_min_size() {
 /// (not host) shows no host controls.
 #[test]
 fn participants_panel_controls() {
+    let _g = ui_guard();
     for lang in [Lang::En, Lang::Ru] {
         set_lang(lang);
         for dpi in DPIS {
@@ -287,6 +298,7 @@ fn participants_panel_controls() {
 /// option excludes them; nothing else in the UI sets a display affinity.
 #[test]
 fn call_windows_are_not_hidden_from_capture_by_default() {
+    let _g = ui_guard();
     use super::call_win::capture_affinity;
     assert_eq!(capture_affinity(false, false), 0);
     assert_eq!(capture_affinity(true, false), 0x11);
@@ -319,6 +331,7 @@ fn call_windows_are_not_hidden_from_capture_by_default() {
 /// Calls > "Call contacts": enabled with contacts and a server connection.
 #[test]
 fn call_contacts_button_rules() {
+    let _g = ui_guard();
     use crate::strings::S;
     assert!(main_win::call_contacts_state(true, true).is_ok());
     assert!(matches!(
@@ -343,6 +356,7 @@ fn call_contacts_button_rules() {
 /// stay inside the window, and do not overlap each other (100-200 %).
 #[test]
 fn camera_status_row_stacks_without_overlap() {
+    let _g = ui_guard();
     for lang in [Lang::En, Lang::Ru] {
         set_lang(lang);
         for dpi in DPIS {
@@ -396,6 +410,7 @@ fn camera_status_row_stacks_without_overlap() {
 /// column), all tabs, both languages.
 #[test]
 fn settings_controls_share_right_edge() {
+    let _g = ui_guard();
     for lang in [Lang::En, Lang::Ru] {
         set_lang(lang);
         for tab in 0..7 {
@@ -438,6 +453,7 @@ fn settings_controls_share_right_edge() {
 /// unread counter works while it is hidden.
 #[test]
 fn chat_panel_live_layout() {
+    let _g = ui_guard();
     use windows_sys::Win32::Foundation::RECT;
     // A stand-in session window (any top-level window of this thread).
     let spec = host::Spec {
@@ -534,6 +550,7 @@ fn type_and_enter(text: &str) -> bool {
 /// host popup.
 #[test]
 fn chat_enter_sends_first_message_after_open() {
+    let _g = ui_guard();
     let spec = host::Spec {
         class: "ArchDeskTestSession2",
         title: "session",
@@ -585,6 +602,7 @@ fn chat_enter_sends_first_message_after_open() {
 /// Every settings control and every main-window control has a tooltip.
 #[test]
 fn tooltips_everywhere() {
+    let _g = ui_guard();
     for lang in [Lang::En, Lang::Ru] {
         set_lang(lang);
         for tab in 0..6 {
@@ -617,6 +635,7 @@ fn tooltips_everywhere() {
 /// Settings that have no effect in the current mode are disabled, live.
 #[test]
 fn dependent_settings_disable() {
+    let _g = ui_guard();
     use super::host::View;
     let tx = gfx::text().unwrap();
     let enabled = |w: &mut settings::SettingsWin, id: u32| {
@@ -654,6 +673,7 @@ fn dependent_settings_disable() {
 /// pulses; reduced motion is honoured by the host (frame timer needs motion).
 #[test]
 fn idle_means_no_animation() {
+    let _g = ui_guard();
     use super::host::View;
     let later = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let w = main_win::demo("");
@@ -669,6 +689,7 @@ fn idle_means_no_animation() {
 /// Snapshot rendering works end to end (offscreen D2D + WIC PNG).
 #[test]
 fn snapshot_png() {
+    let _g = ui_guard();
     let dir = std::env::temp_dir().join(format!("archdesk-snap-{}", std::process::id()));
     let out = dir.join("consent.png");
     let files = super::snapshot::run(&["consent".into(), "dark".into(), out.display().to_string()])
@@ -687,6 +708,7 @@ fn snapshot_png() {
 /// pixels must match the requested theme (no hard-coded dark surfaces).
 #[test]
 fn theme_sweep_every_screen() {
+    let _g = ui_guard();
     use super::theme::{Accent, Theme};
     fn luma(px: &[u8]) -> Option<f32> {
         let (mut sum, mut n) = (0.0f64, 0u64);
@@ -726,6 +748,7 @@ fn theme_sweep_every_screen() {
 /// `auto` resolves to the Windows app theme; explicit choices win.
 #[test]
 fn auto_theme_follows_system() {
+    let _g = ui_guard();
     use super::theme::resolve_dark;
     assert!(resolve_dark("auto", true));
     assert!(!resolve_dark("auto", false));
@@ -777,6 +800,7 @@ unsafe extern "system" fn list_probe(_: HWND, _: u32, id: usize, _: u32) {
 /// Enter applies the item; another program taking the foreground closes it.
 #[test]
 fn toolbar_list_stays_open_until_chosen() {
+    let _g = ui_guard();
     use super::dropdown;
     let mk = |class: &'static str, style: u32, ex: u32, owner: HWND| {
         let spec = host::Spec {
@@ -857,6 +881,7 @@ fn toolbar_list_stays_open_until_chosen() {
 /// Session screenshots: PNG named `ArchDesk-<ID>-<date>-<time>.png`.
 #[test]
 fn screenshot_png_and_name() {
+    let _g = ui_guard();
     let dir = std::env::temp_dir().join(format!("archdesk-shot-{}", std::process::id()));
     crate::session_ui::set_screenshot_prefs(&dir.display().to_string(), "Ctrl+Shift+S", false);
     let p = crate::session_ui::screenshot_path("541 209 033");
@@ -882,6 +907,7 @@ fn screenshot_png_and_name() {
 /// the main window stores it in [ui] chat_width; bad values fall back.
 #[test]
 fn chat_width_is_remembered() {
+    let _g = ui_guard();
     chat::set_saved_width(400);
     assert_eq!(chat::unsaved_width(), None);
     chat::set_saved_width(9999);
@@ -893,6 +919,7 @@ fn chat_width_is_remembered() {
 /// flattened into a caption plus indented, still selectable items.
 #[test]
 fn menus_flatten_for_the_themed_list() {
+    let _g = ui_guard();
     let items = vec![
         host::MenuItem::new(1, "Auto").check(true),
         host::MenuItem::sep(),
@@ -910,6 +937,7 @@ fn menus_flatten_for_the_themed_list() {
 /// to queueing delay and loss.
 #[test]
 fn quality_colour_from_queue_and_loss() {
+    let _g = ui_guard();
     use super::toolbar::quality_level;
     assert_eq!(quality_level(None, None), 0);
     assert_eq!(
@@ -1030,6 +1058,7 @@ impl Drop for BarRig {
 /// list was open, after resizing the session window and with chat open.
 #[test]
 fn toolbar_pin_path() {
+    let _g = ui_guard();
     use super::toolbar::ALL_IDS;
     let pin = ALL_IDS[10];
     let r = BarRig::new();
@@ -1066,6 +1095,7 @@ fn toolbar_pin_path() {
 /// no abort (deterministic seed, bounded).
 #[test]
 fn toolbar_fuzz() {
+    let _g = ui_guard();
     use super::toolbar::ALL_IDS;
     let r = BarRig::new();
     let mut seed = 0x2545_f491_u32;
@@ -1144,6 +1174,7 @@ fn panel_click(panel: HWND, id: u32) {
 /// closes it, the icon again closes it, a one-shot key combo closes it.
 #[test]
 fn toolbar_panel_stays_open_for_several_choices() {
+    let _g = ui_guard();
     use super::barpanel::{Section, is_open, sections_of};
     use super::toolbar::{ALL_IDS, BarAction as A, take_actions, test_panel};
     let r = BarRig::new();
@@ -1226,6 +1257,7 @@ fn toolbar_panel_stays_open_for_several_choices() {
 /// "password required" (field focused), not a dead end.
 #[test]
 fn connect_without_password_to_unknown_pc_asks_for_it_once() {
+    let _g = ui_guard();
     let dir = std::env::temp_dir().join(format!("archdesk-ui-first-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let paths = Paths {
@@ -1272,6 +1304,7 @@ fn connect_without_password_to_unknown_pc_asks_for_it_once() {
 /// session window lingers only briefly (never a dead window).
 #[test]
 fn session_end_returns_to_main_window() {
+    let _g = ui_guard();
     use std::time::{Duration, Instant};
     let t0 = Instant::now();
     assert!(crate::session_ui::keep_after_end(None, t0));
@@ -1322,6 +1355,7 @@ fn session_end_returns_to_main_window() {
 /// D2D objects explicitly (never in a TLS destructor at process exit).
 #[test]
 fn toolbar_renders_all_states_on_warp() {
+    let _g = ui_guard();
     use super::toolbar::{ALL_IDS, BarModel, build, window_size};
     let tx = super::gfx::text().unwrap();
     for dpi in [96, 120, 144, 192, 288] {
@@ -1406,6 +1440,7 @@ fn toolbar_renders_all_states_on_warp() {
 /// "Mini PC" migration that only sets the flag.
 #[test]
 fn favorites_section_and_migration() {
+    let _g = ui_guard();
     let w = main_win::demo("");
     assert_eq!(w.m.favorites(), vec![0]);
     let caps = w.m.captions();

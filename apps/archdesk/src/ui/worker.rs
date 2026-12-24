@@ -129,6 +129,13 @@ pub fn spawn(
 }
 
 /// The session in which somebody controls this PC from its window.
+/// The unattended service of this PC runs. Unit tests never depend on it: a
+/// developer PC with the service installed would otherwise send every worker
+/// into companion mode.
+fn service_running() -> bool {
+    !cfg!(test) && crate::service_win::is_running()
+}
+
 struct HostSlot {
     peer: DeviceId,
     handle: archdesk_session::Handle,
@@ -207,9 +214,8 @@ fn run(
         // The unattended service owns this PC's ID while it runs: the window
         // goes online as its companion (1.10: same ID, outgoing sessions;
         // incoming ones stay with the service), or stays offline without one.
-        let svc_on = signal.is_none()
-            && next_try.is_some_and(|t| t <= Instant::now())
-            && crate::service_win::is_running();
+        let svc_on =
+            signal.is_none() && next_try.is_some_and(|t| t <= Instant::now()) && service_running();
         let agent = crate::signal::UI_ROLE.load(Ordering::Relaxed) == archdesk_proto::UI_ROLE_AGENT;
         let mut companion = if svc_on {
             match crate::identity::companion_check(
