@@ -1203,7 +1203,20 @@ impl Hub {
             });
             self.sweep_calls(&mut st, now);
             st.away.retain(|_, a| now < a.until);
-            st.resume.retain(|_, r| r.expires.is_none_or(|e| now < e));
+            {
+                // A device dropped for a full or closed queue never went
+                // through `go_offline`: its token starts to expire here.
+                let State { online, resume, .. } = &mut *st;
+                let ttl = self.resume_ttl();
+                resume.retain(|token, r| {
+                    if r.expires.is_none()
+                        && online.get(&r.device).is_none_or(|p| p.resume != *token)
+                    {
+                        r.expires = Some(now + ttl);
+                    }
+                    r.expires.is_none_or(|e| now < e)
+                });
+            }
             let mut timed_out = Vec::new();
             let State {
                 online,
@@ -1296,6 +1309,32 @@ mod tests {
         h.go_online(id, h.next_conn_id(), tx, random_bytes(), now)
             .unwrap();
         rx
+    }
+
+    /// A device dropped because its queue was full: its resume token still
+    /// works for a while, then it goes (it used to stay forever).
+    #[test]
+    fn resume_token_of_a_dropped_slow_device_expires() {
+        let h = hub();
+        let t0 = Instant::now();
+        let id = DeviceId::from_payload(4711).unwrap();
+        let (tx, _rx) = mpsc::channel(1);
+        let token: ResumeToken = random_bytes();
+        h.go_online(id, h.next_conn_id(), tx, token, t0).unwrap();
+        {
+            let mut st = h.st();
+            assert!(h.deliver(&mut st, id.get(), vec![1]));
+            assert!(!h.deliver(&mut st, id.get(), vec![2]), "the queue is full");
+        }
+        assert_eq!(h.online_count(), 0);
+        h.sweep(t0);
+        assert_eq!(h.st().resume.len(), 1);
+        h.sweep(t0 + h.resume_ttl() + Duration::from_secs(1));
+        assert_eq!(h.st().resume.len(), 0);
+        // One that is connected keeps its token.
+        let _rx = online(&h, id, t0);
+        h.sweep(t0 + h.resume_ttl() * 10);
+        assert_eq!(h.st().resume.len(), 1);
     }
 
     /// Anti-abuse in routing: a banned owner cluster gets no connect / relay;
