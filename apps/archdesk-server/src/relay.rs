@@ -110,7 +110,18 @@ impl Alloc {
     fn active(&self) -> bool {
         self.udp.iter().any(Option::is_some) || self.ws.iter().any(Option::is_some)
     }
+
+    /// Both sides are bound: a session that can carry traffic.
+    fn paired(&self) -> bool {
+        (0..2).all(|i| self.udp[i].is_some() || self.ws[i].is_some())
+    }
 }
+
+/// A side that is bound while the other one never comes (a failed or aborted
+/// attempt) is let go after this long. Such leftovers carry nothing but count
+/// against the per-device and per-owner caps, and quick retries would lock the
+/// controller out of the relay.
+const HALF_BOUND_SECS: u64 = 15;
 
 struct State {
     allocs: HashMap<Token, Alloc>,
@@ -656,7 +667,9 @@ impl Relay {
                 }
                 a.input_mark = (now, a.ctrl_bytes);
             }
-            now.saturating_duration_since(a.last) < idle && age < max_age && age < tier_age
+            let waited = now.saturating_duration_since(a.last);
+            let abandoned = a.active() && !a.paired() && waited.as_secs() >= HALF_BOUND_SECS;
+            waited < idle && !abandoned && age < max_age && age < tier_age
         });
         let State {
             allocs,
@@ -1231,6 +1244,25 @@ mod tests {
 
     /// The kept set of active allocations follows every way a side is bound
     /// or released: UDP, an address moving to another token, WebSocket, sweep.
+    /// A host that bound and whose controller never came is released after
+    /// HALF_BOUND_SECS; a paired session is kept (until idle).
+    #[test]
+    fn a_half_bound_attempt_is_released_but_a_pair_is_kept() {
+        let r = Relay::new(cfg());
+        let t0 = Instant::now();
+        let addr = |n: u8| SocketAddr::from(([198, 51, 100, n], 2000));
+        for t in 1..=2u8 {
+            assert!(r.allocate_for([t; 16], [u32::from(t), 100], t0));
+            assert_eq!(r.bind_udp([t; 16], 0, addr(t), t0), BindStatus::Ok);
+        }
+        assert_eq!(r.bind_udp([2; 16], 1, addr(102), t0), BindStatus::Ok);
+        let _ = r.sweep(t0 + Duration::from_secs(HALF_BOUND_SECS - 1));
+        assert_eq!(r.active(), 2, "still waiting for the controller");
+        let _ = r.sweep(t0 + Duration::from_secs(HALF_BOUND_SECS + 1));
+        assert_eq!(r.active(), 1, "the half-bound one is gone");
+        assert!(r.exists(&[2; 16]) && !r.exists(&[1; 16]));
+    }
+
     #[test]
     fn active_count_follows_binds_releases_and_sweep() {
         let r = Relay::new(cfg());
