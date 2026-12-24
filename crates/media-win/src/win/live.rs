@@ -70,8 +70,7 @@ pub struct HostVideo {
     /// Capture / encoder must be opened again (at `retry_at`).
     broken: bool,
     retry_at: Instant,
-    failures: u32,
-    last_failure: Option<Instant>,
+    failures: FailureCount,
     reconfigured: bool,
     force_key: bool,
     pending: bool,
@@ -115,6 +114,29 @@ const MAX_REOPEN: u32 = 12;
 const LOST_LIMIT: Duration = Duration::from_secs(4);
 
 /// Wait before attempt `n` (1, 2, ...) to open the capture again.
+/// Failures of the capture within [`FAILURE_WINDOW`] of each other.
+#[derive(Default)]
+struct FailureCount {
+    n: u32,
+    last: Option<Instant>,
+}
+
+impl FailureCount {
+    /// Counts one more failure at `now`; the count starts again after a quiet
+    /// [`FAILURE_WINDOW`].
+    fn record(&mut self, now: Instant) -> u32 {
+        if self
+            .last
+            .is_none_or(|t| now.saturating_duration_since(t) > FAILURE_WINDOW)
+        {
+            self.n = 0;
+        }
+        self.last = Some(now);
+        self.n += 1;
+        self.n
+    }
+}
+
 fn reopen_wait(n: u32) -> Duration {
     Duration::from_millis((100u64 << n.min(6)).min(3000))
 }
@@ -287,8 +309,7 @@ impl HostVideo {
             lost_since: None,
             broken: false,
             retry_at: now,
-            failures: 0,
-            last_failure: None,
+            failures: FailureCount::default(),
             reconfigured: false,
             force_key: true,
             pending: true,
@@ -451,25 +472,18 @@ impl HostVideo {
     /// (`Err`) when that has not helped for long.
     fn failed(&mut self, e: MediaError) -> Result<Vec<Encoded>> {
         let now = Instant::now();
-        if self
-            .last_failure
-            .is_none_or(|t| now.saturating_duration_since(t) > FAILURE_WINDOW)
-        {
-            self.failures = 0;
-        }
-        self.last_failure = Some(now);
-        self.failures += 1;
-        if self.failures > MAX_REOPEN {
+        let n = self.failures.record(now);
+        if n > MAX_REOPEN {
             return Err(e);
         }
-        tracing::warn!(error = %e, n = self.failures, "host capture failed: opening it again");
-        // Twice in a row: maybe the GPU encoder's driver.
-        if self.failures == 3 && self.pref == EncoderPref::Auto {
+        tracing::warn!(error = %e, n, "host capture failed: opening it again");
+        // Three times: maybe the GPU encoder's driver.
+        if n == 3 && self.pref == EncoderPref::Auto {
             tracing::warn!("using the software encoder from now on");
             self.pref = EncoderPref::Software;
         }
         self.broken = true;
-        self.retry_at = now + reopen_wait(self.failures);
+        self.retry_at = now + reopen_wait(n);
         self.set_status(STATE_STARTING, "restarting screen capture");
         Ok(Vec::new())
     }
@@ -1175,7 +1189,10 @@ impl LiveViewer {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_FPS, effective_fps, is_black};
+    use super::{
+        FAILURE_WINDOW, FailureCount, MAX_FPS, MAX_REOPEN, effective_fps, is_black, reopen_wait,
+    };
+    use std::time::{Duration, Instant};
 
     /// The requested rate is honoured up to the display refresh: 60 on a
     /// 60 Hz screen, 120 on a 144 Hz one, never above MAX_FPS; a broken
@@ -1189,6 +1206,24 @@ mod tests {
         assert_eq!(effective_fps(48, 60), 48);
         assert_eq!(effective_fps(60, 1), 30);
         assert_eq!(effective_fps(0, 60), 1);
+    }
+
+    /// Failures close together are counted up to the limit; a quiet minute
+    /// starts the count again. Waits between attempts grow, then stay.
+    #[test]
+    fn capture_failures_are_counted_in_a_window() {
+        let t = Instant::now();
+        let mut c = FailureCount::default();
+        for i in 1..=MAX_REOPEN + 2 {
+            assert_eq!(c.record(t + Duration::from_secs(u64::from(i))), i);
+        }
+        let later = t + Duration::from_secs(u64::from(MAX_REOPEN) + 2) + FAILURE_WINDOW;
+        assert_eq!(c.record(later + Duration::from_secs(1)), 1);
+        assert_eq!(c.record(later + Duration::from_secs(2)), 2);
+        let w: Vec<_> = (1..=10).map(reopen_wait).collect();
+        assert!(w.windows(2).all(|p| p[0] <= p[1]));
+        assert_eq!(w[0], Duration::from_millis(200));
+        assert_eq!(w[9], Duration::from_secs(3));
     }
 
     #[test]

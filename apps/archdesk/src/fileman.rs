@@ -173,10 +173,13 @@ pub fn friendly(err: &str) -> String {
 
 /// The drives of this PC with their details.
 fn local_drives() -> Vec<FsEntry> {
-    (b'A'..=b'Z')
-        .filter_map(|c| {
-            let name = format!("{}:\\", c as char);
-            let (label, kind, size, free) = crate::places::drive_info(&name)?;
+    let names: Vec<String> = (b'A'..=b'Z').map(|c| format!("{}:\\", c as char)).collect();
+    let infos = crate::places::drive_infos(&names);
+    names
+        .into_iter()
+        .zip(infos)
+        .filter_map(|(name, info)| {
+            let (label, kind, size, free) = info?;
             Some(FsEntry {
                 name,
                 dir: true,

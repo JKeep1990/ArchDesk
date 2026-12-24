@@ -1202,17 +1202,14 @@ fn on_incoming(
         Ok(ep) => ep,
         Err(e) => return refuse(&e, connect_reject::Reason::Declined),
     };
-    if let Some(old) = active.take()
-        && !old.link.ended()
-    {
-        audit.write(&AuditEntry::new(
-            peer,
-            "ended",
-            "",
-            "the same device connects again: its silent session was closed",
-        ));
-        old.handle.send(Command::Close);
-    }
+    // Closed once the new session is accepted (key and password proven): a
+    // failed login must not cost the silent session its place.
+    let replaced = Arc::new(Mutex::new(
+        active
+            .take()
+            .filter(|old| !old.link.ended())
+            .map(|old| old.handle),
+    ));
     *session_gen += 1;
     let generation = *session_gen;
     let opts = SessionOpts::from_config(cfg);
@@ -1256,12 +1253,23 @@ fn on_incoming(
     let on_status = Arc::new(move |st: Status| {
         l2.on_status(&st);
         match &st {
-            Status::AutoAccepted => a2.write(&AuditEntry::new(
-                peer,
-                "accepted",
-                "",
-                &format!("trusted device, permanent password; {grants}"),
-            )),
+            Status::AutoAccepted => {
+                a2.write(&AuditEntry::new(
+                    peer,
+                    "accepted",
+                    "",
+                    &format!("trusted device, permanent password; {grants}"),
+                ));
+                if let Some(old) = replaced.lock().ok().and_then(|mut o| o.take()) {
+                    a2.write(&AuditEntry::new(
+                        peer,
+                        "ended",
+                        "",
+                        "the same device connects again: its silent session was closed",
+                    ));
+                    old.send(Command::Close);
+                }
+            }
             Status::Active { path, .. } => {
                 if !shown.swap(true, Ordering::Relaxed) {
                     a2.write(&AuditEntry::new(

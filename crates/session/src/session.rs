@@ -860,7 +860,7 @@ struct Session {
     viewer_frames: Arc<AtomicUsize>,
     /// The viewer fell behind: frames are dropped until it caught up and a
     /// new keyframe came.
-    viewer_behind: bool,
+    viewer_gate: events::ViewerGate,
     media_factory: Option<MediaFactory>,
     media_tx: Option<Sender<MediaCmd>>,
     input: Option<Box<dyn HostInput>>,
@@ -1132,7 +1132,7 @@ impl Session {
             viewer_factory,
             viewer_tx: None,
             viewer_frames: Arc::default(),
-            viewer_behind: false,
+            viewer_gate: events::ViewerGate::default(),
             media_factory,
             media_tx: None,
             input,

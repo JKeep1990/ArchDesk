@@ -55,14 +55,11 @@ impl Session {
             return;
         };
         let waiting = self.viewer_frames.load(Ordering::Relaxed);
-        if self.viewer_behind {
-            if waiting > 0 || !f.key {
-                return;
+        let was_behind = self.viewer_gate.behind;
+        if !self.viewer_gate.admit(waiting, f.key) {
+            if !was_behind {
+                tracing::info!(waiting, "the viewer fell behind: dropping frames");
             }
-            self.viewer_behind = false;
-        } else if waiting >= VIEWER_QUEUE {
-            tracing::info!(waiting, "the viewer fell behind: dropping frames");
-            self.viewer_behind = true;
             return;
         }
         self.viewer_frames.fetch_add(1, Ordering::Relaxed);
@@ -71,12 +68,10 @@ impl Session {
         }
     }
 
-    /// The viewer that fell behind is free again: ask for a keyframe.
+    /// A viewer that has caught up after dropping frames needs a keyframe.
     pub(super) fn viewer_catch_up(&mut self) {
-        if self.viewer_behind
-            && self.viewer_frames.load(Ordering::Relaxed) == 0
-            && !self.reasm.needs_key()
-        {
+        let waiting = self.viewer_frames.load(Ordering::Relaxed);
+        if self.viewer_gate.wants_key(waiting, self.reasm.needs_key()) {
             self.reasm.require_key();
         }
     }
@@ -390,5 +385,59 @@ impl Session {
             }
         }
         Ok(())
+    }
+}
+
+/// Back-pressure of the viewer queue: while the viewer is too far behind,
+/// frames are dropped; the picture goes on with a keyframe, once the queue is
+/// empty (a decoder must never see a frame whose reference was dropped).
+#[derive(Default)]
+pub(super) struct ViewerGate {
+    pub(super) behind: bool,
+}
+
+impl ViewerGate {
+    /// May a frame (`key`: a keyframe) join the `waiting` ones?
+    pub(super) fn admit(&mut self, waiting: usize, key: bool) -> bool {
+        if self.behind {
+            if waiting > 0 || !key {
+                return false;
+            }
+            self.behind = false;
+        } else if waiting >= VIEWER_QUEUE {
+            self.behind = true;
+            return false;
+        }
+        true
+    }
+
+    /// Ask the sender for a keyframe now? (`needs_key`: already asked for.)
+    pub(super) fn wants_key(&self, waiting: usize, needs_key: bool) -> bool {
+        self.behind && waiting == 0 && !needs_key
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_viewer_drops_frames_until_a_keyframe_arrives_on_an_empty_queue() {
+        let mut g = ViewerGate::default();
+        for waiting in 0..VIEWER_QUEUE {
+            assert!(g.admit(waiting, false), "room for {waiting}");
+        }
+        assert!(!g.wants_key(0, false), "not behind yet");
+        assert!(!g.admit(VIEWER_QUEUE, true), "full: even a keyframe waits");
+        assert!(g.behind);
+        // Behind: nothing is taken while frames wait, and only keyframes after.
+        assert!(!g.admit(3, true));
+        assert!(!g.admit(0, false));
+        assert!(!g.wants_key(3, false), "frames still wait");
+        assert!(g.wants_key(0, false), "drained: a keyframe is needed");
+        assert!(!g.wants_key(0, true), "already asked for");
+        assert!(g.admit(0, true));
+        assert!(!g.behind);
+        assert!(g.admit(1, false), "normal again");
     }
 }

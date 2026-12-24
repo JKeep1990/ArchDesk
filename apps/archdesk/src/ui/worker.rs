@@ -531,12 +531,14 @@ impl W {
                     session_token: r.session_token.clone(),
                     candidates: session_win::advertised(&ep, &self.opts),
                 }));
-                if let Some(old) = self.host.take()
-                    && !old.link.ended()
-                {
-                    tracing::info!(peer = %from, "the same PC connects again: old session closed");
-                    old.handle.send(archdesk_session::Command::Close);
-                }
+                // The silent session of the same PC is closed once the new one
+                // is accepted: a failed login must not cost it its place.
+                let replaced = Arc::new(Mutex::new(
+                    self.host
+                        .take()
+                        .filter(|old| !old.link.ended())
+                        .map(|old| old.handle),
+                ));
                 let link = Arc::new(session_win::Link::default());
                 let l2 = Arc::clone(&link);
                 let n = Arc::clone(&self.notify);
@@ -554,6 +556,12 @@ impl W {
                     &self.opts,
                     Arc::new(move |st| {
                         l2.on_status(&st);
+                        if matches!(st, Status::AutoAccepted | Status::Active { .. })
+                            && let Some(old) = replaced.lock().ok().and_then(|mut o| o.take())
+                        {
+                            tracing::info!(peer = %from, "the same PC is back: old session closed");
+                            old.send(archdesk_session::Command::Close);
+                        }
                         n(Note::Session {
                             id: from,
                             role: Role::Host,

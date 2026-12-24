@@ -120,33 +120,96 @@ const DRIVE_REMOTE: u32 = 4;
 /// is gone answers only after many seconds.
 const NET_DRIVE_WAIT: std::time::Duration = std::time::Duration::from_millis(700);
 
-/// (label, `GetDriveType`, total, free) of a drive root such as `C:\`; `None`:
-/// no such drive, or no medium in it. A network drive that does not answer in
-/// [`NET_DRIVE_WAIT`] is still listed, without details.
-pub fn drive_info(root: &str) -> Option<(String, u32, u64, u64)> {
+/// (label, `GetDriveType`, total, free) of a drive.
+pub type DriveInfo = (String, u32, u64, u64);
+
+/// Network drives whose details are still being asked for. A server that is
+/// gone keeps its probe blocked for a long time: it is not started again
+/// meanwhile, so repeated refreshes do not pile up threads.
+static PROBING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// [`drive_infos`] of one drive root such as `C:\`.
+pub fn drive_info(root: &str) -> Option<DriveInfo> {
+    drive_infos(&[root.to_owned()]).pop().flatten()
+}
+
+/// Details of several drive roots; `None` for a root without a drive or
+/// without a medium. The network drives are asked at the same time and share
+/// one [`NET_DRIVE_WAIT`]: one that does not answer is still listed, without
+/// details.
+pub fn drive_infos(roots: &[String]) -> Vec<Option<DriveInfo>> {
+    use std::sync::mpsc::Receiver;
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-    let w = crate::ui::wide(root);
-    // SAFETY: valid string; asks for the kind only, not for the medium.
-    let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
-    if kind <= 1 {
-        return None;
+    enum Slot {
+        Gone,
+        Done(DriveInfo),
+        Net(u32, Option<Receiver<(String, u64, u64)>>),
     }
-    let (label, total, free) = if kind == DRIVE_REMOTE {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let r = root.to_owned();
-        let _ = std::thread::Builder::new()
-            .name("net-drive".into())
-            .spawn(move || {
-                let _ = tx.send(volume(&r));
-            });
-        rx.recv_timeout(NET_DRIVE_WAIT).unwrap_or_default()
-    } else {
-        if !std::path::Path::new(root).exists() {
-            return None;
-        }
-        volume(root)
-    };
-    Some((label, kind, total, free))
+    let deadline = std::time::Instant::now() + NET_DRIVE_WAIT;
+    let slots: Vec<Slot> = roots
+        .iter()
+        .map(|root| {
+            let w = crate::ui::wide(root);
+            // SAFETY: valid string; asks for the kind only, not for the medium.
+            let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
+            if kind <= 1 {
+                return Slot::Gone;
+            }
+            if kind != DRIVE_REMOTE {
+                if !std::path::Path::new(root).exists() {
+                    return Slot::Gone;
+                }
+                let (label, total, free) = volume(root);
+                return Slot::Done((label, kind, total, free));
+            }
+            let busy = {
+                let mut p = PROBING.lock().unwrap_or_else(|e| e.into_inner());
+                if p.contains(root) {
+                    true
+                } else {
+                    p.push(root.clone());
+                    false
+                }
+            };
+            if busy {
+                return Slot::Net(kind, None);
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let r = root.clone();
+            let spawned = std::thread::Builder::new()
+                .name("net-drive".into())
+                .spawn(move || {
+                    let v = volume(&r);
+                    PROBING
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .retain(|x| *x != r);
+                    let _ = tx.send(v);
+                });
+            if spawned.is_err() {
+                PROBING
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|x| x != root);
+                return Slot::Net(kind, None);
+            }
+            Slot::Net(kind, Some(rx))
+        })
+        .collect();
+    slots
+        .into_iter()
+        .map(|s| match s {
+            Slot::Gone => None,
+            Slot::Done(i) => Some(i),
+            Slot::Net(kind, rx) => {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                let (label, total, free) = rx
+                    .and_then(|rx| rx.recv_timeout(left).ok())
+                    .unwrap_or_default();
+                Some((label, kind, total, free))
+            }
+        })
+        .collect()
 }
 
 /// (label, total, free) of a volume; empty values when it does not answer.
@@ -209,6 +272,22 @@ mod tests {
         if let Some(d) = missing {
             assert_eq!(drive_info(&d), None);
         }
+    }
+
+    /// Several roots at once: one answer per root, in order, and a repeated
+    /// call while nothing is blocked gives the same.
+    #[test]
+    fn several_drives_are_answered_in_order() {
+        let sys = format!(
+            "{}\\",
+            std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
+        );
+        let roots = vec![sys.clone(), "?:\\".to_owned(), sys];
+        let a = drive_infos(&roots);
+        assert_eq!(a.len(), 3);
+        assert!(a[0].is_some() && a[1].is_none() && a[2].is_some());
+        assert_eq!(a[0].as_ref().map(|d| d.1), a[2].as_ref().map(|d| d.1));
+        assert!(PROBING.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
     }
 
     #[test]
