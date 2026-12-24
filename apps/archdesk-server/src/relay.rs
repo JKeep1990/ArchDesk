@@ -111,6 +111,14 @@ impl Alloc {
         self.udp.iter().any(Option::is_some) || self.ws.iter().any(Option::is_some)
     }
 
+    /// Heard from within [`LIVE_SECS`]. A session that ended keeps its binds
+    /// until the idle sweep (minutes); it must not count against the
+    /// per-device and per-owner caps meanwhile, or a few quick reconnects lock
+    /// a device out of the relay.
+    fn live(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.last).as_secs() < LIVE_SECS
+    }
+
     /// Both sides are bound: a session that can carry traffic.
     fn paired(&self) -> bool {
         (0..2).all(|i| self.udp[i].is_some() || self.ws[i].is_some())
@@ -122,6 +130,10 @@ impl Alloc {
 /// against the per-device and per-owner caps, and quick retries would lock the
 /// controller out of the relay.
 const HALF_BOUND_SECS: u64 = 15;
+
+/// An allocation counts against the per-device and per-owner caps while it was
+/// heard from this recently (a live session sends something every few seconds).
+const LIVE_SECS: u64 = 20;
 
 struct State {
     allocs: HashMap<Token, Alloc>,
@@ -451,14 +463,14 @@ impl Relay {
         self.st().active.len()
     }
 
-    fn admit(&self, st: &State, token: &Token) -> BindStatus {
+    fn admit(&self, st: &State, token: &Token, now: Instant) -> BindStatus {
         let Some(a) = st.allocs.get(token) else {
             return BindStatus::UnknownToken;
         };
         if a.active() {
             return BindStatus::Ok;
         }
-        if st.active.len() >= self.cfg.max_sessions {
+        if st.active_allocs().filter(|x| x.live(now)).count() >= self.cfg.max_sessions {
             self.refused_full.fetch_add(1, Ordering::Relaxed);
             return BindStatus::Full;
         }
@@ -468,7 +480,7 @@ impl Relay {
             for dev in a.owners.into_iter().filter(|d| *d != 0) {
                 let held = st
                     .active_allocs()
-                    .filter(|x| x.owners.contains(&dev))
+                    .filter(|x| x.live(now) && x.owners.contains(&dev))
                     .count();
                 if held >= cap {
                     self.refused_device.fetch_add(1, Ordering::Relaxed);
@@ -479,7 +491,7 @@ impl Relay {
         // Anti-abuse: the controller's owner cluster and its subnet.
         if let Some(q) = a.quota {
             let (mut owner, mut net) = (0u32, 0u32);
-            for x in st.active_allocs() {
+            for x in st.active_allocs().filter(|x| x.live(now)) {
                 if let Some(o) = x.quota {
                     owner += u32::from(o.owner == q.owner);
                     net += u32::from(o.net == q.net);
@@ -509,7 +521,7 @@ impl Relay {
         auth: bool,
     ) -> BindStatus {
         let mut st = self.st();
-        let s = self.admit(&st, &token);
+        let s = self.admit(&st, &token, now);
         if s != BindStatus::Ok {
             return s;
         }
@@ -553,7 +565,7 @@ impl Relay {
         now: Instant,
     ) -> BindStatus {
         let mut st = self.st();
-        let s = self.admit(&st, &token);
+        let s = self.admit(&st, &token, now);
         if s == BindStatus::Ok
             && let Some(a) = st.allocs.get_mut(&token)
         {
@@ -1242,8 +1254,37 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
     }
 
-    /// The kept set of active allocations follows every way a side is bound
-    /// or released: UDP, an address moving to another token, WebSocket, sweep.
+    /// A session that ended (both sides still bound until the idle sweep) does
+    /// not hold the per-device cap: the same device can connect again at once.
+    #[test]
+    fn an_ended_session_does_not_hold_the_device_cap() {
+        let r = Relay::new(RelayConfig {
+            max_sessions: 10,
+            ..cfg()
+        });
+        let t0 = Instant::now();
+        let addr = |n: u8, side: u8| SocketAddr::from(([198, 51, 100, n], 2000 + u16::from(side)));
+        let cap = cfg().max_sessions_per_device as u8;
+        for t in 1..=cap {
+            assert!(r.allocate_for([t; 16], [500, 900], t0));
+            assert_eq!(r.bind_udp([t; 16], 0, addr(t, 0), t0), BindStatus::Ok);
+            assert_eq!(r.bind_udp([t; 16], 1, addr(t, 1), t0), BindStatus::Ok);
+        }
+        let n = cap + 1;
+        assert!(r.allocate_for([n; 16], [500, 900], t0));
+        assert_eq!(
+            r.bind_udp([n; 16], 0, addr(n, 0), t0),
+            BindStatus::Full,
+            "all live"
+        );
+        let later = t0 + Duration::from_secs(LIVE_SECS + 1);
+        assert_eq!(
+            r.bind_udp([n; 16], 0, addr(n, 0), later),
+            BindStatus::Ok,
+            "the others are quiet"
+        );
+    }
+
     /// A host that bound and whose controller never came is released after
     /// HALF_BOUND_SECS; a paired session is kept (until idle).
     #[test]
@@ -1263,6 +1304,8 @@ mod tests {
         assert!(r.exists(&[2; 16]) && !r.exists(&[1; 16]));
     }
 
+    /// The kept set of active allocations follows every way a side is bound
+    /// or released: UDP, an address moving to another token, WebSocket, sweep.
     #[test]
     fn active_count_follows_binds_releases_and_sweep() {
         let r = Relay::new(cfg());
