@@ -38,6 +38,12 @@ class VideoDecoder(
     private var height = 0
     private var drain: Thread? = null
     private var needKey = true
+
+    /** The codec failed (a decoder error, the media service restarted): only a new one helps. */
+    @Volatile private var broken = false
+
+    /** Earliest next restart of a broken codec (`System.nanoTime`). */
+    private var retryAt = System.nanoTime()
     private var name = ""
     private var lowLatency = false
 
@@ -69,6 +75,17 @@ class VideoDecoder(
     fun feed(data: ByteArray, key: Boolean) = synchronized(lock) {
         streaming = true
         gop.add(data, key)
+        if (broken) {
+            val now = System.nanoTime()
+            if (now - retryAt >= 0) {
+                retryAt = now + RETRY_NS
+                Log.w(TAG, "decoder failed: starting a new one")
+                restart() // replays the run, this frame included
+            } else {
+                dropped++
+            }
+            return
+        }
         val c = codec ?: return
         if (needKey && !key) {
             dropped++
@@ -113,12 +130,14 @@ class VideoDecoder(
             true
         } catch (e: IllegalStateException) {
             Log.w(TAG, "decoder input", e)
+            broken = true
             false
         }
     }
 
     private fun restart() {
         stop()
+        broken = false
         val s = surface ?: return
         if (width <= 0 || height <= 0 || !s.isValid) return
         val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
@@ -130,6 +149,7 @@ class VideoDecoder(
             else MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         } catch (e: Exception) {
             Log.e(TAG, "no H.264 decoder", e)
+            broken = true
             return
         }
         name = c.name
@@ -147,6 +167,7 @@ class VideoDecoder(
         } catch (e: Exception) {
             Log.e(TAG, "decoder start failed", e)
             c.release()
+            broken = true
             return
         }
         codec = c
@@ -182,6 +203,8 @@ class VideoDecoder(
             val idx = try {
                 c.dequeueOutputBuffer(info, OUTPUT_WAIT_US)
             } catch (e: IllegalStateException) {
+                // Not our own `stop`: `feed` starts a new codec.
+                if (codec === c) broken = true
                 return
             }
             if (idx < 0) {
@@ -192,6 +215,7 @@ class VideoDecoder(
             try {
                 c.releaseOutputBuffer(idx, true)
             } catch (e: IllegalStateException) {
+                if (codec === c) broken = true
                 return
             }
             frames++
@@ -216,6 +240,7 @@ class VideoDecoder(
         const val TAG = "ArchDesk"
         const val INPUT_WAIT_US = 20_000L
         const val OUTPUT_WAIT_US = 10_000L
+        const val RETRY_NS = 1_000_000_000L
         const val MAX_GOP_FRAMES = 30
         const val MAX_GOP_BYTES = 4 shl 20
     }

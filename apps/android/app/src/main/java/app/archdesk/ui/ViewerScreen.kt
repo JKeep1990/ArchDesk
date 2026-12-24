@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,16 +44,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -64,7 +68,9 @@ import app.archdesk.RemoteInputView
 import app.archdesk.SessionModel
 import app.archdesk.SessionModel.Mod
 import app.archdesk.SessionModel.ModState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class Panel { NONE, QUALITY, MONITOR, CLIPBOARD, CHAT }
@@ -78,6 +84,8 @@ private enum class Panel { NONE, QUALITY, MONITOR, CLIPBOARD, CHAT }
 @Composable
 fun ViewerScreen(m: SessionModel) {
     val t = remember { ViewTransform() }
+    val followMargin = with(LocalDensity.current) { Size.edge.toPx() }
+    t.overscroll = followMargin
     val haptics = LocalHapticFeedback.current
     var panel by remember { mutableStateOf(Panel.NONE) }
     var toolbar by remember { mutableStateOf(true) }
@@ -100,7 +108,11 @@ fun ViewerScreen(m: SessionModel) {
             // The picture re-fits above the soft keyboard; cutouts stay clear of controls.
             .imePadding()
             .windowInsetsPadding(WindowInsets.displayCutout)
-            .onSizeChanged { t.layout(it.width.toFloat(), it.height.toFloat(), m.videoW, m.videoH) },
+            .onSizeChanged {
+                t.layout(it.width.toFloat(), it.height.toFloat(), m.videoW, m.videoH)
+                // The keyboard came up: the place being typed into stays in sight.
+                t.follow(m.cursorX, m.cursorY, followMargin)
+            },
     ) {
         LaunchedEffect(m.videoW, m.videoH) { t.setVideo(m.videoW, m.videoH) }
         // Video: fitted, then scaled / shifted locally.
@@ -223,7 +235,15 @@ fun ViewerScreen(m: SessionModel) {
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Notice(m.notice) }
             }
-            MouseButtons(m)
+            // Side by side where there is room, else one above the other.
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Space.s8, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(Space.s8),
+            ) {
+                ZoomButtons(m, t)
+                MouseButtons(m)
+            }
             if (keysBar) ExtraKeys(m)
         }
 
@@ -530,6 +550,62 @@ private fun ChatPanel(m: SessionModel) {
                 )
             }
             HudButton(R.drawable.ic_arrow, stringResource(R.string.send), active = text.isNotBlank()) { send() }
+        }
+    }
+}
+
+/**
+ * Zoom out / in around the cursor; the number between them switches between
+ * the whole screen and a size at which small icons can be hit. While zoomed:
+ * one finger moves the picture ([ViewTransform.hand]).
+ */
+@Composable
+private fun ZoomButtons(m: SessionModel, t: ViewTransform) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+    var job by remember { mutableStateOf<Job?>(null) }
+    fun go(target: Float) {
+        val cursor = Offset(m.cursorX, m.cursorY)
+        val at = if (m.cursorVisible && t.shows(cursor.x, cursor.y)) cursor else t.middle()
+        job?.cancel()
+        job = scope.launch { t.zoomTo(target, at) }
+    }
+    val zoomed = t.zoom > ViewTransform.MIN_ZOOM
+    Row(
+        Modifier
+            .hud(Radius.full)
+            .padding(horizontal = Space.s8, vertical = Space.tight),
+        horizontalArrangement = Arrangement.spacedBy(Space.tight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HudButton(R.drawable.ic_minus, stringResource(R.string.zoom_out), enabled = zoomed) {
+            go(t.goal / ViewTransform.STEP)
+        }
+        val label = stringResource(if (zoomed) R.string.fit_screen else R.string.zoom_small)
+        Box(
+            Modifier
+                .height(Size.default)
+                .widthIn(min = Size.pill)
+                .clip(Radius.md)
+                .clickable(onClickLabel = label) {
+                    go(if (zoomed) ViewTransform.MIN_ZOOM else t.readable(density))
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "×" + "%.1f".format(t.zoom).removeSuffix(".0").removeSuffix(",0"),
+                style = Type.monoStrong,
+                color = if (zoomed) Palette.accent else Palette.hudText,
+                maxLines = 1,
+            )
+        }
+        HudButton(
+            R.drawable.ic_plus,
+            stringResource(R.string.zoom_in),
+            enabled = t.zoom < ViewTransform.MAX_ZOOM,
+        ) { go(t.goal * ViewTransform.STEP) }
+        if (zoomed) {
+            HudButton(R.drawable.ic_move, stringResource(R.string.move_picture), active = t.hand) { t.hand = !t.hand }
         }
     }
 }

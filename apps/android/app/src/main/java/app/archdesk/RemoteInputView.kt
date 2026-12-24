@@ -26,7 +26,9 @@ class RemoteInputView(context: Context, private val model: SessionModel) : View(
     override fun onCreateInputConnection(out: EditorInfo): InputConnection {
         out.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         out.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or
-            EditorInfo.IME_ACTION_NONE
+            EditorInfo.IME_ACTION_NONE or
+            // What is typed on the PC (passwords too) must not teach the phone's keyboard.
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         out.initialSelStart = 0
         out.initialSelEnd = 0
         return Conn()

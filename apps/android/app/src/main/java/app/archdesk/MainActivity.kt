@@ -1,5 +1,7 @@
 package app.archdesk
 
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -37,6 +39,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Keeps the Wi-Fi radio awake while viewing: power save adds up to 100 ms of delay in bursts. */
+    private val wifi: WifiManager.WifiLock? by lazy {
+        @Suppress("DEPRECATION")
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        applicationContext.getSystemService(WifiManager::class.java)
+            ?.createWifiLock(mode, "archdesk:viewer")
+            ?.apply { setReferenceCounted(false) }
+    }
+
     override fun onStart() {
         super.onStart()
         model.foreground()
@@ -46,6 +61,11 @@ class MainActivity : ComponentActivity() {
         // A recreated activity comes right back.
         if (!isChangingConfigurations) model.background()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (wifi?.isHeld == true) wifi?.release()
+        super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -58,10 +78,12 @@ class MainActivity : ComponentActivity() {
         val c = WindowInsetsControllerCompat(window, window.decorView)
         if (on) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            wifi?.acquire()
             c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             c.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (wifi?.isHeld == true) wifi?.release()
             c.show(WindowInsetsCompat.Type.systemBars())
         }
     }

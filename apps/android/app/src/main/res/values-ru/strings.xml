@@ -70,6 +70,10 @@
     <string name="right_click">Правый щелчок</string>
     <string name="hold_left">Удерживать левую кнопку</string>
     <string name="fit_screen">Вписать в экран</string>
+    <string name="zoom_in">Приблизить</string>
+    <string name="zoom_out">Отдалить</string>
+    <string name="zoom_small">Увеличить мелкие значки</string>
+    <string name="move_picture">Двигать картинку одним пальцем</string>
     <string name="hide_toolbar">Скрыть панель</string>
     <string name="show_toolbar">Показать панель</string>
     <string name="view_only">Только просмотр: удалённый ПК не принимает ввод</string>

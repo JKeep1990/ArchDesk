@@ -107,6 +107,9 @@ object Size {
     val panelW = 320.dp
     val panelMaxH = 360.dp
     val cursor = 16.dp
+
+    /** Zoomed picture: room for the buttons at its edges, and the cursor's distance from them. */
+    val edge = 64.dp
     val spinner = 16.dp
 
     /** Toolbar handle when the toolbar is hidden (`PILL` x `S16`). */

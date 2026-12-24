@@ -1,5 +1,7 @@
 package app.archdesk.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Stable
@@ -67,9 +69,45 @@ class ViewTransform {
 
     fun setVideo(videoW: Int, videoH: Int) = layout(cw, ch, videoW, videoH)
 
+    /** One finger moves the picture instead of the mouse (only while zoomed). */
+    var hand by mutableStateOf(false)
+
+    /** Where a running [zoomTo] ends (else the zoom itself). */
+    var goal by mutableFloatStateOf(1f)
+        private set
+
+    /** How far an edge of the zoomed picture may leave the edge of the screen: out from under the buttons. */
+    var overscroll = 0f
+
     fun reset() {
         zoom = 1f
+        goal = 1f
+        hand = false
         clamp(center = true)
+    }
+
+    /** The zoom at which small icons and buttons of the PC can be hit: about 3/4 dp per PC pixel. */
+    fun readable(density: Float): Float = (vw * density * 0.75f / baseW).coerceIn(2f, MAX_ZOOM)
+
+    /** Glides to `target`; the point `at` (normalized, usually the cursor) stays in view. */
+    suspend fun zoomTo(target: Float, at: Offset) {
+        goal = target.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        animate(zoom, goal, animationSpec = tween(Dur.BASE)) { v, _ ->
+            zoomBy(v / zoom, toScreen(at.x, at.y))
+            follow(at.x, at.y, Float.MAX_VALUE)
+        }
+    }
+
+    /** Is this remote point on the screen? */
+    fun shows(nx: Float, ny: Float): Boolean {
+        val p = toScreen(nx, ny)
+        return p.x in 0f..cw && p.y in 0f..ch
+    }
+
+    /** The remote point in the middle of the screen. */
+    fun middle(): Offset {
+        val r = toRemote(Offset(cw / 2f, ch / 2f))
+        return Offset(r.x.coerceIn(0f, 1f), r.y.coerceIn(0f, 1f))
     }
 
     /** Container point -> normalized remote point (may lie outside 0..1). */
@@ -81,9 +119,15 @@ class ViewTransform {
     fun zoomBy(factor: Float, focus: Offset) {
         val r = toRemote(focus)
         zoom = (zoom * factor).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        if (zoom <= MIN_ZOOM) hand = false
         ox = focus.x - r.x * w
         oy = focus.y - r.y * h
         clamp()
+    }
+
+    /** A pinch ended here: the buttons go on from this zoom. */
+    fun settle() {
+        goal = zoom
     }
 
     fun panBy(d: Offset) {
@@ -106,22 +150,26 @@ class ViewTransform {
 
     private fun clamp(center: Boolean = false) {
         if (cw <= 0f) return
-        ox = if (w <= cw || center) (cw - w) / 2f else ox.coerceIn(cw - w, 0f)
-        oy = if (h <= ch || center) (ch - h) / 2f else oy.coerceIn(ch - h, 0f)
+        val o = overscroll * ((zoom - 1f) * 2f).coerceIn(0f, 1f)
+        ox = if (w <= cw || center) (cw - w) / 2f else ox.coerceIn(cw - w - o, o)
+        oy = if (h <= ch || center) (ch - h) / 2f else oy.coerceIn(ch - h - o, o)
     }
 
     companion object {
         const val MIN_ZOOM = 1f
-        const val MAX_ZOOM = 6f
+        const val MAX_ZOOM = 10f
+
+        /** One press of + or -. */
+        const val STEP = 1.5f
     }
 }
 
 /** Gesture thresholds (dp / ms). */
 private object G {
     val slop = 8.dp
-    val pinchSlop = 24.dp
+    val pinchSlop = 16.dp
     val scrollStep = 12.dp
-    val followMargin = 48.dp
+    val followMargin = 64.dp
     const val TAP_MS = 250L
     const val LONG_MS = 450L
 
@@ -141,7 +189,8 @@ private object G {
  * then move = drag with the left button held, pinch = zoom. Direct: the
  * cursor jumps to the finger, tap = click there, drag = drag with the left
  * button, long press = right click, two fingers = pinch / wheel as above.
- * A hardware mouse (Bluetooth, DeX) maps straight to the remote cursor.
+ * With [ViewTransform.hand] one finger moves the zoomed picture; a tap still
+ * clicks. A hardware mouse (Bluetooth, DeX) maps straight to the remote cursor.
  */
 suspend fun PointerInputScope.remoteGestures(
     m: SessionModel,
@@ -157,6 +206,7 @@ suspend fun PointerInputScope.remoteGestures(
         // A hardware mouse is handled by [remoteMouse].
         if (down.type == PointerType.Mouse) return@awaitEachGesture
         val direct = m.modeState == SessionModel.Mode.DIRECT
+        val hand = t.hand
         val start = down.position
         val t0 = down.uptimeMillis
         var last = start
@@ -168,15 +218,16 @@ suspend fun PointerInputScope.remoteGestures(
         var startSpread = 0f
         var lastSpread = 0f
         var lastCentroid = Offset.Zero
+        var lifted = false
         var scrollX = 0f
         var scrollY = 0f
         down.consume()
-        if (direct) {
+        if (direct && !hand) {
             val r = t.toRemote(start)
             m.moveTo(r.x, r.y)
         }
         while (true) {
-            val waitLong = !moved && !dragging && !longDone && maxPointers == 1
+            val waitLong = !hand && !moved && !dragging && !longDone && maxPointers == 1
             val left = G.LONG_MS - (SystemClock.uptimeMillis() - t0)
             val ev = when {
                 !waitLong -> awaitPointerEvent()
@@ -204,6 +255,13 @@ suspend fun PointerInputScope.remoteGestures(
                 val b = pressed[1].position
                 val centroid = (a + b) / 2f
                 val spread = hypot(a.x - b.x, a.y - b.y)
+                if (lifted) {
+                    // One finger was lifted and put down elsewhere: go on from here without a jump.
+                    lifted = false
+                    startSpread = spread
+                    lastSpread = spread
+                    lastCentroid = centroid
+                }
                 if (two == Two.NONE && startSpread == 0f) {
                     startSpread = spread
                     lastSpread = spread
@@ -214,10 +272,10 @@ suspend fun PointerInputScope.remoteGestures(
                         dragging = false
                     }
                 }
-                if (two == Two.NONE) {
-                    if (abs(spread - startSpread) > pinchSlop) two = Two.PINCH
-                    else if ((centroid - lastCentroid).getDistance() > slop) two = Two.SCROLL
-                }
+                val before = two
+                two = twoFingers(two, abs(spread - startSpread), (centroid - lastCentroid).getDistance(), slop, pinchSlop)
+                if (hand && two == Two.SCROLL) two = Two.PINCH
+                if (two == Two.PINCH && before != Two.PINCH) lastCentroid = centroid // no jump at the start
                 when (two) {
                     Two.PINCH -> {
                         if (lastSpread > 0f) t.zoomBy(spread / lastSpread, centroid)
@@ -244,17 +302,22 @@ suspend fun PointerInputScope.remoteGestures(
                 moved = true
                 continue
             }
-            if (maxPointers > 1) continue // the rest of a two-finger gesture
+            if (maxPointers > 1) { // the rest of a two-finger gesture
+                lifted = true
+                continue
+            }
             val p = pressed[0].position
             if (!moved && (p - start).getDistance() > slop) {
                 moved = true
-                if (direct && !longDone) {
+                if (direct && !longDone && !hand) {
                     dragging = true
                     m.dragStart()
                 }
             }
             if (moved || dragging) {
-                if (direct) {
+                if (hand) {
+                    t.panBy(p - last)
+                } else if (direct) {
                     val r = t.toRemote(p)
                     m.moveTo(r.x, r.y)
                 } else {
@@ -267,6 +330,17 @@ suspend fun PointerInputScope.remoteGestures(
             }
             last = p
         }
+        if (two == Two.PINCH) t.settle()
+        // Touchpad: the cursor comes along to what the user zoomed in on. Else the
+        // next move would throw the picture back, and a tap would click out of sight.
+        if (!direct && !m.holdLeft && (two == Two.PINCH || hand && moved) && !t.shows(m.cursorX, m.cursorY)) {
+            val c = t.middle()
+            m.moveTo(c.x, c.y)
+        }
+        if (direct && hand && maxPointers == 1 && !moved) {
+            val r = t.toRemote(start)
+            m.moveTo(r.x, r.y)
+        }
         val dur = SystemClock.uptimeMillis() - t0
         when {
             dragging -> m.dragEnd()
@@ -277,7 +351,21 @@ suspend fun PointerInputScope.remoteGestures(
     }
 }
 
-private enum class Two { NONE, PINCH, SCROLL }
+enum class Two { NONE, PINCH, SCROLL }
+
+/**
+ * What two fingers do: `spread` = how much their distance changed, `move` =
+ * how far their middle went. The larger one decides: with one finger resting
+ * and the other one moving, the middle moves too, but only half as far. A
+ * scroll that turns into a clear pinch becomes one.
+ */
+fun twoFingers(now: Two, spread: Float, move: Float, slop: Float, pinchSlop: Float): Two = when {
+    now == Two.PINCH -> now
+    now == Two.SCROLL -> if (spread > 3 * pinchSlop) Two.PINCH else now
+    spread > pinchSlop && spread > move -> Two.PINCH
+    move > slop && move > spread -> Two.SCROLL
+    else -> now
+}
 
 private const val BUTTON_LEFT = 1
 private const val BUTTON_RIGHT = 2

@@ -71,6 +71,10 @@
     <string name="right_click">Right click</string>
     <string name="hold_left">Hold the left button</string>
     <string name="fit_screen">Fit to screen</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="zoom_out">Zoom out</string>
+    <string name="zoom_small">Enlarge small icons</string>
+    <string name="move_picture">Move the picture with one finger</string>
     <string name="hide_toolbar">Hide toolbar</string>
     <string name="show_toolbar">Show toolbar</string>
     <string name="view_only">View only: the remote PC does not accept input</string>
