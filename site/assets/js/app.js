@@ -3,7 +3,7 @@
 /* ---- Release config: the ONE place to change the download link and version. ----
    Keep the matching hrefs in index.html in sync (they are the no-JS fallback). */
 const ARCHDESK_RELEASE = {
-  version: "0.2.6",
+  version: "0.2.7",
   downloadUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.zip",
   exeUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.exe",
   apkUrl: "https://github.com/JKeep1990/ArchDesk/releases/latest/download/ArchDesk.apk",

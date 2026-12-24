@@ -14,6 +14,6 @@ Last verified: 2026-12-22
 - M7 monitors/clipboard/files/chat: done (incl. PNG screenshots, typing, places, free space). Open: "all monitors", 1 GB / 10k files [PC2].
 - M8 audio: done; favorites/address book local. In-app updates: done (signed manifest). Open: accounts/sync, admin console, public signing (SignPath).
 - M9 scaling: open.
-- 2026-12: public repo and releases (0.2.6), landing page, Android client stages 0-1 + part of 2 (android.md, docs/ANDROID-PLAN.md). Open: Android calls, sound, files, APK updates.
+- 2026-12: public repo and releases (0.2.7), landing page, Android client stages 0-1 + part of 2 (android.md, docs/ANDROID-PLAN.md). Open: Android calls, sound, files, APK updates.
 - 2026-10-16: sectioned non-modal toolbar panels; Graphics & performance settings with ranked adapter auto-pick, hybrid iGPU decode rule, adapter fallback chain; crash reports/minidumps; key-only trusted login; favorites.
 - 2026-10-17: security review High/Medium fixed (protocol 1.8, client-only; server unchanged). Lows open.
