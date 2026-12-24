@@ -140,10 +140,10 @@ impl Session {
             for f in self.reasm.release(now) {
                 self.fb_frames += 1;
                 self.stat_frames += 1;
-                if let Some(v) = &self.viewer_tx {
-                    let _ = v.send(ViewerMsg::Frame(f));
-                }
+                self.show_frame(f);
             }
+            self.viewer_catch_up();
+            self.request_repairs(now);
             self.maybe_key_request(now);
             if now.saturating_duration_since(self.last_fb) >= Duration::from_millis(250) {
                 self.last_fb = now;
@@ -158,6 +158,11 @@ impl Session {
                 if let Some(hi) = self.vid_hi {
                     p.extend_from_slice(&hi.to_le_bytes());
                     p.extend_from_slice(&self.vid_bytes.to_le_bytes());
+                    if self.peer_nack {
+                        let (gone, got) = self.reasm.take_loss();
+                        p.extend_from_slice(&gone.to_le_bytes());
+                        p.extend_from_slice(&got.to_le_bytes());
+                    }
                 }
                 self.fb_frames = 0;
                 self.send_inner(&p);
@@ -276,6 +281,9 @@ impl Session {
         }
         if !self.pacer.is_empty() {
             d = d.min(Duration::from_millis(2));
+        }
+        if self.reasm.repairing() {
+            d = d.min(Duration::from_millis(5));
         }
         if let Some(t) = self.agent.next_wake(now) {
             d = d.min(t);

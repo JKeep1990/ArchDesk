@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -64,9 +64,13 @@ pub const CAP_FLIGHT: &str = "net.flight.v1";
 /// Peer capability (`TextInput`, no version bump): the host types `TextInput` as Unicode key events;
 /// controllers send text only to hosts that list it.
 pub const CAP_TEXT: &str = "input.text.v1";
+/// The host sends lost video fragments again on request (`CH_NACK`, no version bump).
+pub const CAP_NACK: &str = "video.nack.v1";
 /// Largest `TextInput.text` in one control message (UTF-8 bytes): longer
 /// text is split on character boundaries by the controller.
 pub const TEXT_CHUNK: usize = 1024;
+/// Repair bytes per feedback interval at any bitrate (a keyframe's worth).
+const REPAIR_MIN: usize = 64 * 1024;
 /// Re-learn the srflx mapping this often (mapping change -> new checks).
 const REGATHER: Duration = Duration::from_secs(30);
 /// Both sides start an agreed check round this long after the offer.
@@ -344,6 +348,10 @@ pub trait TrustStore: Send + Sync {
     fn set_key_only(&self, _peer: u32, _on: bool) {}
 }
 
+/// Frames the viewer may be behind (0.75 s at 60 fps) before it is made to
+/// skip ahead.
+const VIEWER_QUEUE: usize = 45;
+
 /// Capability a controller announces when it attempts a key-only login
 /// (empty password field).
 pub const CAP_KEY_ONLY: &str = "auth.keyonly";
@@ -529,7 +537,7 @@ pub enum SessionEvent {
 }
 
 /// Capabilities this build offers in `PeerHello`.
-pub const CAPS: [&str; 12] = [
+pub const CAPS: [&str; 13] = [
     "video.h264",
     "video.tile",
     "input.v1",
@@ -542,6 +550,7 @@ pub const CAPS: [&str; 12] = [
     audio::CAP_IN,
     CAP_FLIGHT,
     CAP_TEXT,
+    CAP_NACK,
 ];
 
 /// Commands from the UI (toolbar).
@@ -847,6 +856,11 @@ struct Session {
     // role parts
     viewer_factory: Option<ViewerFactory>,
     viewer_tx: Option<Sender<ViewerMsg>>,
+    /// Frames handed to the viewer thread and not shown yet.
+    viewer_frames: Arc<AtomicUsize>,
+    /// The viewer fell behind: frames are dropped until it caught up and a
+    /// new keyframe came.
+    viewer_behind: bool,
     media_factory: Option<MediaFactory>,
     media_tx: Option<Sender<MediaCmd>>,
     input: Option<Box<dyn HostInput>>,
@@ -915,6 +929,12 @@ struct Session {
     flight_blocked: bool,
     /// Controller: highest video frame id seen, cumulative video bytes.
     vid_hi: Option<u32>,
+    /// The peer knows [`CAP_NACK`].
+    peer_nack: bool,
+    /// Host: sent fragments kept for repairs; repair bytes still allowed
+    /// (refilled with every feedback).
+    sent_frames: video::SentFrames,
+    repair_budget: usize,
     vid_bytes: u32,
     /// First ping sent since the last answer (a queued forward path).
     ping_wait: Option<Instant>,
@@ -1111,6 +1131,8 @@ impl Session {
             last_status: None,
             viewer_factory,
             viewer_tx: None,
+            viewer_frames: Arc::default(),
+            viewer_behind: false,
             media_factory,
             media_tx: None,
             input,
@@ -1164,6 +1186,9 @@ impl Session {
             ws_congested: false,
             flight_blocked: false,
             vid_hi: None,
+            peer_nack: false,
+            sent_frames: video::SentFrames::default(),
+            repair_budget: REPAIR_MIN,
             vid_bytes: 0,
             ping_wait: None,
             cfg,
@@ -1225,6 +1250,7 @@ impl Session {
 
     fn end(&mut self, why: &str) {
         if self.end_at.is_none() {
+            self.arq_s.set_urgent();
             self.end_at = Some((Instant::now() + Duration::from_millis(300), why.to_string()));
         }
     }
@@ -1305,7 +1331,12 @@ fn media_thread(
     }
 }
 
-fn viewer_thread(factory: ViewerFactory, rx: Receiver<ViewerMsg>, tx: Sender<Ev>) {
+fn viewer_thread(
+    factory: ViewerFactory,
+    rx: Receiver<ViewerMsg>,
+    tx: Sender<Ev>,
+    frames: Arc<AtomicUsize>,
+) {
     let mut v = match factory() {
         Ok(v) => v,
         Err(e) => {
@@ -1333,7 +1364,11 @@ fn viewer_thread(factory: ViewerFactory, rx: Receiver<ViewerMsg>, tx: Sender<Ev>
         for m in msgs {
             let r = match m {
                 ViewerMsg::Config(c) => v.configure(&c),
-                ViewerMsg::Frame(f) => v.frame(&f),
+                ViewerMsg::Frame(f) => {
+                    let r = v.frame(&f);
+                    frames.fetch_sub(1, Ordering::Relaxed);
+                    r
+                }
                 ViewerMsg::Cursor(c) => {
                     v.cursor_pos(&c);
                     v.set_cursor(c.shape_id);

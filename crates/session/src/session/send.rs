@@ -279,11 +279,7 @@ impl Session {
         if self.files_tx.is_some() {
             return;
         }
-        let cap = if self.cfg.bulk_kbps == 0 {
-            20_000
-        } else {
-            self.cfg.bulk_kbps
-        };
+        let cap = self.bulk_cap();
         self.flow.rate_kbps.store(cap.min(2000), Ordering::Relaxed);
         let tx = self.tx.clone();
         let tx2 = self.tx.clone();
@@ -304,6 +300,17 @@ impl Session {
         ));
     }
 
+    /// Bulk limit: the configured one, else by path (a relay is shared with
+    /// other sessions; a direct path may use a LAN fully, the budget still
+    /// follows its RTT and loss).
+    fn bulk_cap(&self) -> u32 {
+        match (self.cfg.bulk_kbps, self.current_path()) {
+            (0, PathKind::Direct) => 300_000,
+            (0, _) => 20_000,
+            (k, _) => k,
+        }
+    }
+
     /// Bulk budget: grows while the bulk round trip stays near its minimum,
     /// shrinks fast when it grows (queueing) or video reports congestion.
     pub(super) fn adapt_bulk(&mut self, now: Instant) {
@@ -311,16 +318,16 @@ impl Session {
             return;
         }
         self.last_bulk_adapt = now;
-        let cap = if self.cfg.bulk_kbps == 0 {
-            20_000
-        } else {
-            self.cfg.bulk_kbps
-        };
-        let rate = self.flow.rate_kbps.load(Ordering::Relaxed);
+        let cap = self.bulk_cap();
+        let rate = self.flow.rate_kbps.load(Ordering::Relaxed).min(cap);
+        let (fresh, resent) = self.arq_bs.take_loss();
         let Some(rtt) = self.arq_bs.rtt() else { return };
         let min = self.bulk_rtt_min.map_or(rtt, |m| m.min(rtt));
         self.bulk_rtt_min = Some(min);
-        let congested = rtt > min + Duration::from_millis(60) || self.last_queue_ms > 60;
+        // A path with small buffers drops instead of queueing: > 5 % resent.
+        let congested = rtt > min + Duration::from_millis(60)
+            || self.last_queue_ms > 60
+            || (resent > 3 && resent * 20 > fresh + resent);
         let next = if congested {
             (rate * 7 / 10).max(200)
         } else if self.arq_bs.in_flight() > 0 {

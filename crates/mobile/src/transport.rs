@@ -17,6 +17,8 @@ use tungstenite::protocol::WebSocket;
 use tungstenite::{Message, client::IntoClientRequest};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Per address while others are left (a network with broken IPv6 must not cost 10 s).
+const NEXT_ADDR_TIMEOUT: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 /// Longest read while the socket is locked (a TLS record arriving in pieces):
 /// a sender waits at most this long.
@@ -167,8 +169,15 @@ fn open(u: &Url) -> Result<Stream, String> {
         .collect();
     let mut last = format!("no address for {}", u.host);
     let mut tcp = None;
+    let mut left = addrs.len();
     for a in addrs {
-        match TcpStream::connect_timeout(&a, CONNECT_TIMEOUT) {
+        left -= 1;
+        let wait = if left > 0 {
+            NEXT_ADDR_TIMEOUT
+        } else {
+            CONNECT_TIMEOUT
+        };
+        match TcpStream::connect_timeout(&a, wait) {
             Ok(s) => {
                 tcp = Some(s);
                 break;

@@ -73,6 +73,7 @@ impl Session {
                 if h.caps.iter().any(|c| c == CAP_FLIGHT) {
                     self.flight.enabled = true;
                 }
+                self.peer_nack = h.caps.iter().any(|c| c == CAP_NACK);
                 self.flow.peer_rich_clip.store(
                     h.caps.iter().any(|c| c == xfer::CAP_CLIP_RICH),
                     Ordering::Relaxed,

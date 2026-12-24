@@ -87,6 +87,30 @@ impl Session {
         }
     }
 
+    /// Controller: asks for video fragments that got lost.
+    pub(super) fn request_repairs(&mut self, now: Instant) {
+        let m = self.reasm.missing(now);
+        if !m.is_empty() {
+            tracing::debug!(frames = m.len(), "video repair requested");
+            self.send_inner(&video::encode_nack(&m));
+        }
+    }
+
+    /// Host: sends lost fragments again, ahead of new frames, within a
+    /// budget (at most half of the target bitrate on top of the video).
+    pub(super) fn on_nack(&mut self, b: &[u8]) {
+        for m in video::parse_nack(b) {
+            for mut p in self.sent_frames.get(&m) {
+                if p.len() > self.repair_budget {
+                    return;
+                }
+                self.repair_budget -= p.len();
+                p[10..14].copy_from_slice(&self.now_ms().to_le_bytes());
+                self.send_inner(&p);
+            }
+        }
+    }
+
     pub(super) fn maybe_key_request(&mut self, now: Instant) {
         if self.reasm.needs_key()
             && !self.reasm.key_in_progress(now)

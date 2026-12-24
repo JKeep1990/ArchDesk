@@ -336,6 +336,14 @@ fn rect_from(r: &RECT) -> Option<Rect> {
 }
 
 impl Capture {
+    /// Lets go of the output: Windows gives a process one duplication per output
+    /// only, so a new capture of it fails while the old one is held.
+    pub fn release(&mut self) {
+        if let Backend::Dxgi(st) = &mut self.backend {
+            st.dupl = None;
+        }
+    }
+
     /// Opens output `index`. `kind = None` tries DXGI first, then GDI.
     pub fn open(index: usize, kind: Option<CaptureKind>, gdi_fps: u32) -> Result<Capture> {
         let mut list = outputs()?;
@@ -369,10 +377,9 @@ impl Capture {
         if desc.Rotation != DXGI_MODE_ROTATION_IDENTITY
             && desc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED
         {
-            tracing::warn!(
-                rotation = desc.Rotation.0,
-                "rotated output: image is captured unrotated"
-            );
+            // Desktop Duplication hands out the panel's image, not the turned
+            // desktop: GDI captures what the user sees.
+            return Err(MediaError::msg("Desktop Duplication", "rotated display"));
         }
         let (w, h) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
         let frame = bgra_texture(gpu, w, h)?;

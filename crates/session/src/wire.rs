@@ -13,7 +13,9 @@
 //! * `VIDEO [2][frame u32][idx u16][cnt u16][flags u8][send_ms u32][data]`
 //! * `PING [3][t u64]`, `PONG [4][t u64]`
 //! * `FEEDBACK [5][frames u32][lost u32][queue_ms u32]`
-//! * `BULK [6]` / `BULK_ACK [7]`, `PATH [8]`, `AUDIO [9]` (see [`crate::audio`])
+//! * `BULK [6]` / `BULK_ACK [7]`, `PATH [8]`, `AUDIO [9]` (see [`crate::audio`]), `RATE [10]`
+//! * `NACK [11]([frame u32][n u8][idx u16 * n])*` lost video fragments (cap
+//!   `video.nack.v1`); `n` = 0: the whole frame
 
 use crate::crypto::short_mac;
 
@@ -32,6 +34,8 @@ pub const CH_FEEDBACK: u8 = 5;
 /// Bulk (files, clipboard data): reliable like control, but sent only with spare capacity.
 pub const CH_BULK: u8 = 6;
 pub const CH_BULK_ACK: u8 = 7;
+/// Controller -> host: video fragments that did not arrive.
+pub const CH_NACK: u8 = 11;
 
 /// Largest inner payload we put in one packet (outer total stays < 1200 bytes).
 pub const MAX_INNER: usize = 1150;

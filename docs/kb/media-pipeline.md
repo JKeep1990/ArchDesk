@@ -1,11 +1,13 @@
 # Media pipeline
 Keywords: capture, DXGI, GDI, encoder, MFT, QSV, NVENC, tile codec, decoder, D3D11VA, presentation, WARP, flip, bitrate, refinement, graphics backends, adapter, fallback
 Files: crates/media-win/src/win/{capture.rs,convert.rs,encoder.rs,decoder.rs,render.rs,live.rs (`LiveViewer::new`, `ViewerBackend`, `set_backend`, `take_fallback`),d3d.rs,gpuinfo.rs (`probe`, `AdapterCaps`),bench.rs}; crates/media-win/src/tile.rs; apps/archdesk/src/graphics.rs (`ranked`, `pick_adapter`, `video_adapter`, `choose_for`, `apply_fast`, `apply`); apps/archdesk/src/session_win.rs
-Last verified: 2026-11-28
+Last verified: 2026-12-24 (self-repairing capture/encoder/decoder, helper Want); before: 2026-11-28
 
 ## Host
 - Capture: DXGI Desktop Duplication on the adapter that owns the monitor; blocking `AcquireNextFrame`; cursor-only frames not encoded (cursor = metadata).
 - Fallbacks: RDP session (`SM_REMOTESESSION`) -> GDI at once; DDA with no/black frames -> GDI; GDI black -> `CaptureState{BLANK}`; secure desktop -> `CaptureState{SECURE_DESKTOP}` and re-init. `ACCESS_LOST` -> recreate duplicator.
+- `HostVideo` repairs itself (`live.rs`): resolution / position / rotation / unplugged monitor (mode checked once a second), a reset GPU driver (`LOST_LIMIT` 4 s) or a failing encoder -> capture and encoder are opened again (12 attempts, `FAILURE_WINDOW` 60 s), software encoder after two failures in a row; `take_reconfigured` -> the host (window and service helper) sends `VideoConfig` + screens again. Rotated displays use GDI (duplication hands out the unrotated panel image). The black check samples 16 rows (`EncodeSide::lines_black`), the whole frame only when those are black.
+- Service sessions: the helper encodes only when asked (`ToHelper::Want`, type 21, one per free frame slot), so nothing piles up behind a slow path and the in-flight cap works there too; a failed `Open` is retried every 2 s.
 - Convert: D3D11 VideoProcessor BGRA->NV12 (BT.709 limited), pool of 4 textures; CPU path `cpuconv.rs`.
 - Encoder (`[media] encoder = auto|hw|sw`): HW H.264 MFTs of any vendor (capture adapter's vendor first, each test-initialised) -> MS SW MFT -> tile codec (zstd 64x64). Low latency, CBR, no B-frames, 1 ref, long GOP, keyframe on request.
 - Bitrate on the fly: only `CODECAPI_AVEncCommonMeanBitRate`; Intel QSV needs `TemporalLayerCount = 1`; changing VBV live breaks QSV.
@@ -16,7 +18,7 @@ Last verified: 2026-11-28
 - Defaults `[media]`: quality_mode auto, codec auto, encoder auto, fps_max 60, bitrate_kbps 4000, max_height 0, SW limits 720p / 15 fps.
 
 ## Controller
-- Decoder: MS H.264 MFT with D3D11 (DXVA) or software; `STREAM_CHANGE` handled.
+- Decoder: MS H.264 MFT with D3D11 (DXVA) or software; `STREAM_CHANGE` handled. A decode error restarts the decoder (`LiveViewer::restart_decoder`, at most 1/s, after three in a row without the GPU) and asks for a keyframe.
 - Renderer (`render.rs`): own window, `FLIP_DISCARD` + waitable, max latency 1, present only on a new frame; fit / 100 % (pan) / fill; F11 fullscreen; `WDA_EXCLUDEFROMCAPTURE` only if `[security] hide_from_capture`.
 - Presentation failures: 5 in a row (`FAIL_LIMIT`) -> fallback flag -> toast + persisted software mode.
 

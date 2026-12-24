@@ -516,11 +516,25 @@ struct InputQueue {
 }
 
 impl InputQueue {
+    /// Moves that wait to be sent collapse into the newest one: only where
+    /// the cursor ends up matters. Buttons, the wheel and keys keep their order.
     fn push(&self, b: Pb) {
-        self.msgs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(PeerMessage { body: Some(b) });
+        let mut q = self.msgs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Pb::MouseEvent(new) = &b
+            && new.wheel == 0
+            && new.hwheel == 0
+            && let [.., before, last] = q.as_mut_slice()
+            && let (Some(Pb::MouseEvent(p)), Some(Pb::MouseEvent(l))) =
+                (&before.body, &mut last.body)
+            && p.buttons == new.buttons
+            && l.buttons == new.buttons
+            && l.wheel == 0
+            && l.hwheel == 0
+        {
+            *l = *new;
+            return;
+        }
+        q.push(PeerMessage { body: Some(b) });
     }
 }
 
@@ -781,6 +795,57 @@ mod tests {
         assert_eq!(a.x25519_pub(), b.x25519_pub());
         assert_eq!(b.device_id, a.device_id);
         assert!(MobileIdentity::decode(&[0; 10], store).is_err());
+    }
+
+    #[test]
+    fn waiting_mouse_moves_collapse_but_presses_and_wheel_stay() {
+        let q = InputQueue::default();
+        let ev = |x, buttons, wheel| {
+            Pb::MouseEvent(peer::MouseEvent {
+                x,
+                y: 0,
+                buttons,
+                wheel,
+                hwheel: 0,
+            })
+        };
+        for e in [
+            ev(1, 0, 0),
+            ev(2, 0, 0),
+            ev(3, 0, 0),
+            ev(4, 1, 0), // press: its point must reach the PC
+            ev(5, 1, 0),
+            ev(6, 1, 0),
+            ev(6, 0, 0), // release
+            ev(6, 0, 120),
+            ev(7, 0, 120),
+            ev(8, 0, 0),
+        ] {
+            q.push(e);
+        }
+        let got: Vec<_> = q
+            .msgs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| match &m.body {
+                Some(Pb::MouseEvent(e)) => (e.x, e.buttons, e.wheel),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (1, 0, 0),
+                (3, 0, 0),
+                (4, 1, 0),
+                (6, 1, 0),
+                (6, 0, 0),
+                (6, 0, 120),
+                (7, 0, 120),
+                (8, 0, 0),
+            ]
+        );
     }
 
     #[test]

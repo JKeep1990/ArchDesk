@@ -498,8 +498,21 @@ pub fn host_candidate_ips(ifs: &[LocalIf]) -> HostChoice {
     c
 }
 
+/// Kernel buffers of a session socket. The defaults (64 KB on Windows) are
+/// less than one keyframe or one bulk window: a burst that arrives while
+/// the reader thread waits for the CPU would be dropped.
+const SOCK_BUF: usize = 1024 * 1024;
+
+/// Best effort: a smaller buffer still works.
+fn grow_buffers(s: &UdpSocket) {
+    let r = socket2::SockRef::from(s);
+    let _ = r.set_recv_buffer_size(SOCK_BUF);
+    let _ = r.set_send_buffer_size(SOCK_BUF);
+}
+
 fn real_sock(addr: &str) -> io::Result<Sock> {
     let s = UdpSocket::bind(addr)?;
+    grow_buffers(&s);
     s.set_read_timeout(Some(Duration::from_millis(500)))?;
     Ok(Arc::new(s))
 }
@@ -532,6 +545,7 @@ impl Endpoint {
     /// [Endpoint::bind] on a specific local address (tests use loopback); no IPv6.
     pub fn bind_at(local: SocketAddr, rendezvous: Option<SocketAddr>) -> io::Result<Endpoint> {
         let s = UdpSocket::bind(local)?;
+        grow_buffers(&s);
         s.set_read_timeout(Some(Duration::from_millis(500)))?;
         let ip = (!local.ip().is_unspecified()).then_some(local.ip());
         let ip = ip.or_else(|| primary_ip(false));

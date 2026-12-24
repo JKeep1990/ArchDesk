@@ -475,7 +475,7 @@ impl RateCtl {
         if !self.adaptive {
             return None;
         }
-        let total = (frames + lost).max(1);
+        let total = frames.saturating_add(lost).max(1);
         let loss = lost as f32 / total as f32;
         let old = self.target;
         let since_down = now.saturating_duration_since(self.last_down);

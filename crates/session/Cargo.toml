@@ -21,6 +21,8 @@ hmac = "0.12"
 # Optional strong file verification (`[files] strong_verify`); no C/asm (server
 # tests build this crate too).
 blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
+# UDP socket buffer sizes (std has no API for them).
+socket2 = { version = "0.6", default-features = false }
 
 [dev-dependencies]
 ed25519-dalek.workspace = true

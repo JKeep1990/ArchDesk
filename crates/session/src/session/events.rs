@@ -39,9 +39,46 @@ impl Session {
         let (vtx, vrx) = mpsc::channel::<ViewerMsg>();
         self.viewer_tx = Some(vtx);
         let tx = self.tx.clone();
+        let frames = Arc::clone(&self.viewer_frames);
         let _ = std::thread::Builder::new()
             .name("viewer".into())
-            .spawn(move || viewer_thread(factory, vrx, tx));
+            .spawn(move || viewer_thread(factory, vrx, tx, frames));
+    }
+
+    /// Hands a frame to the viewer. Its thread stands still while the user
+    /// moves the window or has a list open, and a weak PC may decode slower
+    /// than frames come: then the queue must not grow (memory, and minutes of
+    /// lag afterwards). Frames are dropped instead, and the picture continues
+    /// with a new keyframe as soon as the viewer is free.
+    pub(super) fn show_frame(&mut self, f: video::Frame) {
+        let Some(v) = &self.viewer_tx else {
+            return;
+        };
+        let waiting = self.viewer_frames.load(Ordering::Relaxed);
+        if self.viewer_behind {
+            if waiting > 0 || !f.key {
+                return;
+            }
+            self.viewer_behind = false;
+        } else if waiting >= VIEWER_QUEUE {
+            tracing::info!(waiting, "the viewer fell behind: dropping frames");
+            self.viewer_behind = true;
+            return;
+        }
+        self.viewer_frames.fetch_add(1, Ordering::Relaxed);
+        if v.send(ViewerMsg::Frame(f)).is_err() {
+            self.viewer_frames.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The viewer that fell behind is free again: ask for a keyframe.
+    pub(super) fn viewer_catch_up(&mut self) {
+        if self.viewer_behind
+            && self.viewer_frames.load(Ordering::Relaxed) == 0
+            && !self.reasm.needs_key()
+        {
+            self.reasm.require_key();
+        }
     }
 
     pub(super) fn start_media(&mut self) {
@@ -311,6 +348,9 @@ impl Session {
                     let frags = video::fragment(&fr);
                     self.flight
                         .on_sent(fr.id, frags.iter().map(Vec::len).sum(), Instant::now());
+                    if self.peer_nack {
+                        self.sent_frames.push(fr.id, &frags);
+                    }
                     self.pacer.extend(frags);
                 }
                 self.gate_pending += 1;

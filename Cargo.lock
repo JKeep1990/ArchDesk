@@ -167,6 +167,7 @@ dependencies = [
  "prost",
  "sha2",
  "snow",
+ "socket2",
  "spake2",
  "tokio",
  "tracing",

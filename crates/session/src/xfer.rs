@@ -17,7 +17,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -32,6 +32,8 @@ pub const CHUNK: usize = 1000;
 /// Bulk messages allowed in flight (bounded memory, keeps latency of control low).
 pub const BULK_WINDOW: usize = 192;
 const PART: &str = ".archdesk-part";
+/// Read-ahead / write-behind per file (a chunk is only [`CHUNK`] bytes).
+const FILE_BUF: usize = 256 * 1024;
 const MAX_CHAT: usize = 4096;
 
 pub const PURPOSE_FILE: u32 = 0;
@@ -642,7 +644,7 @@ struct Item {
 
 struct Cur {
     no: u32,
-    file: Option<File>,
+    file: Option<BufReader<File>>,
     mem: Option<Arc<Vec<u8>>>,
     size: u64,
     offset: u64,
@@ -672,7 +674,10 @@ struct Out {
 }
 
 struct InFile {
-    file: File,
+    file: BufWriter<File>,
+    /// Where the next byte goes: bulk chunks arrive in order, so a seek (and
+    /// with it a flush) is needed only after a resume.
+    pos: u64,
     part: PathBuf,
     fin: PathBuf,
     mtime: u64,
@@ -1257,21 +1262,22 @@ impl Worker {
                     if cfg!(windows) {
                         for c in b'A'..=b'Z' {
                             let d = format!("{}:\\", c as char);
-                            if Path::new(&d).exists() {
-                                let mut e = FsEntry {
+                            // The hook knows the drive kinds: it never waits
+                            // for a network drive that is not connected.
+                            let info = match &pol.drive_info {
+                                Some(f) => f(&d),
+                                None => Path::new(&d).exists().then(|| (String::new(), 0, 0, 0)),
+                            };
+                            if let Some((label, kind, size, free)) = info {
+                                entries.push(FsEntry {
                                     name: d,
                                     dir: true,
+                                    label,
+                                    kind,
+                                    size,
+                                    free,
                                     ..Default::default()
-                                };
-                                if let Some((label, kind, total, free)) =
-                                    pol.drive_info.as_ref().and_then(|f| f(&e.name))
-                                {
-                                    e.label = label;
-                                    e.kind = kind;
-                                    e.size = total;
-                                    e.free = free;
-                                }
-                                entries.push(e);
+                                });
                             }
                         }
                     } else {
@@ -1567,7 +1573,15 @@ impl Worker {
             inn.open.insert(o.file_no);
             return;
         }
-        let path = match safe_join(&inn.dest, &o.rel_path) {
+        // Uploads: the write policy holds for every file, not only for the
+        // folder of the first one (a junction inside it may lead elsewhere).
+        let upload = self.host && inn.purpose == PURPOSE_FILE;
+        let pol = self.policy.as_deref().filter(|_| upload);
+        let joined = safe_join(&inn.dest, &o.rel_path).and_then(|p| match pol {
+            Some(h) => h.paths.check_write(&p.to_string_lossy()),
+            None => Ok(p),
+        });
+        let path = match joined {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!(rel = o.rel_path, "rejected path from peer");
@@ -1637,7 +1651,8 @@ impl Worker {
                 inn.files.insert(
                     o.file_no,
                     InFile {
-                        file: f,
+                        file: BufWriter::with_capacity(FILE_BUF, f),
+                        pos: 0,
                         part,
                         fin,
                         mtime: o.mtime,
@@ -1687,10 +1702,15 @@ impl Worker {
             }
         } else if let Some(f) = inn.files.get_mut(&c.file_no) {
             let ok = match chunk_range(c.offset, c.data.len(), f.size) {
-                Some(_) => f
-                    .file
-                    .seek(SeekFrom::Start(c.offset))
-                    .and_then(|_| f.file.write_all(&c.data)),
+                Some(_) => {
+                    let at = if f.pos == c.offset {
+                        Ok(f.pos)
+                    } else {
+                        f.file.seek(SeekFrom::Start(c.offset))
+                    };
+                    at.and_then(|_| f.file.write_all(&c.data))
+                        .map(|()| f.pos = c.offset + c.data.len() as u64)
+                }
                 None => Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "chunk beyond the declared file size",
@@ -1727,6 +1747,22 @@ impl Worker {
                 mtime,
                 ..
             } = f;
+            // A write error (disk full) shows at the latest here.
+            let file = match file.into_inner() {
+                Ok(f) => f,
+                Err(e) => {
+                    let why = format!("{}: {}", fin.display(), io_text(e.error()));
+                    drop(e);
+                    self.ctrl(Pb::FileAck(peer::FileAck {
+                        xfer_id: x,
+                        file_no: d.file_no,
+                        skipped: true,
+                        ..Default::default()
+                    }));
+                    self.file_err(x, why);
+                    return self.finish_in(x);
+                }
+            };
             let _ = file.sync_all();
             if mtime > 0 {
                 let _ = file.set_modified(UNIX_EPOCH + Duration::from_millis(mtime));
@@ -1734,9 +1770,8 @@ impl Worker {
             drop(file);
             let ok = file_matches(&part, d.crc32, &d.blake3);
             let res = if ok {
-                if fin.exists() {
-                    let _ = fs::remove_file(&fin);
-                }
+                // Replaces an existing file in one step: a failed rename
+                // leaves the old one in place.
                 fs::rename(&part, &fin).map_err(|e| e.to_string())
             } else {
                 let _ = fs::remove_file(&part);
@@ -1961,7 +1996,7 @@ impl Worker {
                         Some(Src::Path(p)) => match guard_for(self.policy.as_deref(), self.host)
                             .and_then(|_g| File::open(&p).map_err(|e| io_text(&e)))
                         {
-                            Ok(f) => (Some(f), None),
+                            Ok(f) => (Some(BufReader::with_capacity(FILE_BUF, f)), None),
                             Err(e) => {
                                 o.sent += item.size;
                                 let id = o.id;

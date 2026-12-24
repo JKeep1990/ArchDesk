@@ -253,20 +253,16 @@ impl Session {
                 }
             }
             Some(CH_BULK_ACK) => {
-                if let Some(n) = u32_at(b, 1) {
-                    for p in self.arq_bs.on_ack(n, now) {
-                        self.send_inner(&p);
-                    }
-                    self.flow
-                        .bulk_in_flight
-                        .store(self.arq_bs.in_flight(), Ordering::Relaxed);
+                for p in self.arq_bs.on_ack_payload(&b[1..], now) {
+                    self.send_inner(&p);
                 }
+                self.flow
+                    .bulk_in_flight
+                    .store(self.arq_bs.in_flight(), Ordering::Relaxed);
             }
             Some(CH_ACK) => {
-                if let Some(n) = u32_at(b, 1) {
-                    for p in self.arq_s.on_ack(n, now) {
-                        self.send_inner(&p);
-                    }
+                for p in self.arq_s.on_ack_payload(&b[1..], now) {
+                    self.send_inner(&p);
                 }
             }
             Some(CH_PING) => {
@@ -297,20 +293,27 @@ impl Session {
                     self.vid_hi = Some(id);
                 }
                 self.vid_bytes = self.vid_bytes.wrapping_add(b.len() as u32);
+                if self.peer_nack {
+                    self.reasm
+                        .set_repair(Duration::from_millis(u64::from(self.srtt_ms)));
+                }
                 for f in self.reasm.push(b, now) {
                     // Queueing is measured on ordinary frames: a keyframe's own
                     // transfer time is not congestion.
-                    if !f.key {
+                    // Nor is the wait for a repair.
+                    if !f.key && !self.reasm.late.contains(&f.id) {
                         self.delay
                             .add(now, i64::from(self.now_ms()) - i64::from(f.send_ms));
                     }
                     self.fb_frames += 1;
                     self.stat_frames += 1;
-                    if let Some(v) = &self.viewer_tx {
-                        let _ = v.send(ViewerMsg::Frame(f));
-                    }
+                    self.show_frame(f);
                 }
+                self.request_repairs(now);
                 self.maybe_key_request(now);
+            }
+            Some(CH_NACK) if self.cfg.role == Role::Host && self.phase == Phase::Active => {
+                self.on_nack(b);
             }
             Some(CH_AUDIO) if self.phase == Phase::Active => {
                 let at = now.saturating_duration_since(self.t0).as_millis() as u64;
@@ -325,7 +328,14 @@ impl Session {
                         self.update_gate(now);
                     }
                     self.last_queue_ms = q;
-                    if let Some(kbps) = self.rate.on_feedback(fr, lost, q, now) {
+                    // Repaired fragments are no lost frames, but a path that
+                    // drops many of them is still too full.
+                    self.repair_budget = (self.rate.target as usize * 125 / 8).max(REPAIR_MIN);
+                    let (rf, rl) = match (u32_at(b, 21), u32_at(b, 25)) {
+                        (Some(gone), Some(got)) if lost == 0 && gone > 0 => (got.max(20), gone),
+                        _ => (fr, lost),
+                    };
+                    if let Some(kbps) = self.rate.on_feedback(rf, rl, q, now) {
                         tracing::debug!(kbps, queue_ms = q, lost, "rate change");
                         self.media(MediaCmd::Bitrate(kbps));
                     }

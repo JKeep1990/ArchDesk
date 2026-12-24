@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Texture2D};
 
 use super::capture::{Capture, CaptureEvent, CaptureKind};
 use super::convert::{self, FORMAT_BGRA, FORMAT_NV12, TexturePool, VideoConverter};
@@ -287,6 +287,9 @@ impl Src {
 }
 
 /// Encoder side: conversion + H.264 or tile encoder.
+/// Rows sampled by [`EncodeSide::lines_black`].
+const LINES: u32 = 16;
+
 pub(crate) struct EncodeSide {
     gpu: Gpu,
     src_w: u32,
@@ -297,6 +300,7 @@ pub(crate) struct EncodeSide {
     pool: Option<TexturePool>,
     staging_nv12: Option<ID3D11Texture2D>,
     staging_bgra: Option<ID3D11Texture2D>,
+    lines: Option<(ID3D11Texture2D, ID3D11Texture2D)>,
     pub(crate) h264: Option<H264Encoder>,
     pub(crate) tile: Option<TileEncoder>,
     nv12: Vec<u8>,
@@ -336,6 +340,7 @@ impl EncodeSide {
             pool: None,
             staging_nv12: None,
             staging_bgra: None,
+            lines: None,
             h264: None,
             tile: None,
             nv12: Vec::new(),
@@ -397,6 +402,45 @@ impl EncodeSide {
             FORMAT_BGRA,
             &mut self.bgra,
         )
+    }
+
+    /// Are a few lines spread over the picture all black? Copies [`LINES`]
+    /// rows instead of the whole frame.
+    pub(crate) fn lines_black(&mut self, src: &ID3D11Texture2D) -> Result<bool> {
+        if self.lines.is_none() {
+            let t = |staging| convert::texture(&self.gpu, self.src_w, LINES, FORMAT_BGRA, staging);
+            self.lines = Some((t(false)?, t(true)?));
+        }
+        let (rows, st) = self.lines.clone().unwrap_or_else(|| unreachable!());
+        for i in 0..LINES {
+            let y = (self.src_h * (2 * i + 1) / (2 * LINES)).min(self.src_h - 1);
+            let row = D3D11_BOX {
+                left: 0,
+                top: y,
+                front: 0,
+                right: self.src_w,
+                bottom: y + 1,
+                back: 1,
+            };
+            // SAFETY: both textures belong to this device; the box is inside
+            // the source and row `i` inside the small texture.
+            unsafe {
+                self.gpu
+                    .context
+                    .CopySubresourceRegion(&rows, 0, 0, i, 0, src, 0, Some(&row));
+            }
+        }
+        let mut px = Vec::new();
+        convert::read_back(
+            &self.gpu,
+            &st,
+            &rows,
+            self.src_w,
+            LINES,
+            FORMAT_BGRA,
+            &mut px,
+        )?;
+        Ok(super::live::is_black(&px))
     }
 
     /// Finished H.264 frames of a pipelined encoder (no new input).

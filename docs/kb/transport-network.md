@@ -1,7 +1,7 @@
 # Transport and network
 Keywords: UDP, relay, WSS, NAT, ICE, P2P, keepalive, liveness, resume grace, congestion control, CC, pacing, RTT, rate limit
 Files: crates/session/src/{session.rs + session/{timers.rs,maintain.rs,send.rs,inbound.rs,rate.rs},ice.rs,pathsel.rs,net.rs,cc.rs,arq.rs,wire.rs}; apps/archdesk/src/net_win.rs (`local_interfaces`); apps/archdesk-server/src/{relay.rs,config.rs (`RelayConfig`, `Limits`)}; crates/config/src/config.rs (`NetworkConfig`)
-Last verified: 2026-12-04 (in-flight cap: per-feedback collapse check, no expiry while video arrives; registration subnet limits 2026-12-03; rest 2026-11-27)
+Last verified: 2026-12-24 (ACK bitmap, video repair, buffers, viewer queue, login retries, takeover); before: 2026-12-04 (in-flight cap: per-feedback collapse check, no expiry while video arrives; registration subnet limits 2026-12-03; rest 2026-11-27)
 
 ## Paths
 - Preference: P2P (IPv6 global > same /24 LAN > srflx > peer-reflexive > host > hairpin) > relay-UDP (8953) > relay-WSS (`/archdesk/relay/<hex>?side=0|1`). Sides may mix UDP and WS.
@@ -27,9 +27,15 @@ Last verified: 2026-12-04 (in-flight cap: per-feedback collapse check, no expiry
 - UDP keepalive 10 s; WS keepalive 20 s; setup timeout 20 s; consent 30 s.
 - Liveness: `ALIVE` 2.5 s; "reconnecting" after `reconnect_after_rtt` = clamp(max(4 x sRTT, 8 x min RTT + 2 s if min RTT >= 300 ms), 3 s, 20 s) (LAN 3 s, ~1 s VPN path 10 s); relay node "not answering" (`RelayDown`) after max(`RELAY_ALIVE` 12 s, 2 x that limit).
 - ARQ (`arq.rs`): RTO = max(2 x own sRTT, 1.25 x session ping sRTT) x 2^tries, cap max(2 s, 2 x ping sRTT) <= 15 s (a stalled path is not refilled with retransmissions every 2 s).
+- ARQ repair (`arq.rs`): ACK = next expected + a bitmap of what arrived after the first hole (older peers read the first 5 bytes); a hole with >= 3 later packets (`REORDER`) is sent again at once, each hole once per round trip; peers without the bitmap: 3 duplicate ACKs. While closing (`set_urgent`) the Bye repeats without backoff.
+- Session sockets ask for 1 MB kernel buffers (`net::SOCK_BUF`, best effort).
+- Bulk limit (`send.rs` `bulk_cap`): the configured one, else by path: up to 300 Mbit/s direct, relays stay low; the budget still follows RTT and loss.
+- Video repair (cap `video.nack.v1`, `CH_NACK`; `video.rs` `Reassembler::{missing,set_repair}`, `rate.rs` `request_repairs`/`on_nack`): the controller asks for lost fragments (gap >= 5 ms old, frame tail 40 ms, <= 4 asks per frame, <= 24 frames back), the host resends them from its last 4 MB / 256 frames ahead of new video, within a budget (half the target bitrate, >= 64 KB per feedback). Complete later frames wait `repair_hold(rtt)`, then the old way (keyframe). 2 % loss + reordering: frames shown 53 % -> 100 %, keyframe requests 3-4 -> 1 (`lost_video_fragments_are_repaired`). Loss for CC is counted by the receiver per fragment (late ones are not loss).
+- Slow viewer (`events.rs` `show_frame`, `VIEWER_QUEUE` 45): more frames waiting for the viewer thread (window being moved, open list, weak PC) are dropped, then a keyframe continues the picture; before, they piled up in memory. Test `a_stuck_viewer_skips_ahead_with_a_keyframe`.
+- Takeover: a controller that was killed may connect again at once: the same peer replaces its own session when that one is silent (`session_win::Link::busy_for`, `worker::HostSlot`, `service_host`); any other device still gets Busy.
 - Resume grace: `[network] resume_grace_secs = 180` (then the session ends).
 - Keyframe request interval: max(2 x sRTT + 0.5 s, 1 s).
-- Signaling: heartbeat 25 s, server idle close 65 s, client closes a connection that brought nothing for 2 heartbeats + 5 s (`signal::is_silent`: network changed, PC slept), resume TTL 60 s; client login backoff 1-2-4-8-16-30 s +-20 %, stop after 10 failures (`ui/conn.rs`: `BACKOFF_CAP` 30 s, `MAX_LOGIN_ATTEMPTS` 10, connect timeout 45 s, rate-limit default 60 s).
+- Signaling: heartbeat 25 s, server idle close 65 s, client closes a connection that brought nothing for 2 heartbeats + 5 s (`signal::is_silent`: network changed, PC slept), resume TTL 60 s; client login backoff 1-2-4-8-16-30 s +-20 %, after 10 failures a try every ~5 min, never given up (`ui/conn.rs`: `BACKOFF_CAP` 30 s, `MAX_LOGIN_ATTEMPTS` 10, `SLOW_RETRY` 300 s, "Retry" button when the pause is over 60 s; connect timeout 45 s, rate-limit default 60 s).
 
 ## Congestion control (`cc.rs`)
 - Inputs: relative queueing delay (one-way delay above its 10 s minimum) + loss; constant high RTT never lowers the rate.

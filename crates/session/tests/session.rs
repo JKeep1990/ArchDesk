@@ -3999,3 +3999,89 @@ fn text_input_reaches_the_host_and_respects_view_only() {
     h.wait("host end", |s| matches!(s, Status::Ended(_)));
     stop.store(true, Ordering::Relaxed);
 }
+
+/// 2 % packet loss: lost fragments are sent again (`video.nack.v1`), so
+/// nearly every frame is shown and no new keyframe is needed.
+#[test]
+fn lost_video_fragments_are_repaired() {
+    let (pa, pb, stop) = lossy_proxy(2);
+    let token = key().to_vec();
+    let (ec, eh) = (
+        Endpoint::bind_at(lo(), None).unwrap(),
+        Endpoint::bind_at(lo(), None).unwrap(),
+    );
+    prime(&ec, pa);
+    prime(&eh, pb);
+    std::thread::sleep(Duration::from_millis(50));
+    let (shc, shh) = (Arc::new(Shared::default()), Arc::new(Shared::default()));
+    shh.size_by_rate.store(true, Ordering::Relaxed);
+    let direct = Some(PathKind::Direct);
+    #[rustfmt::skip]
+    let mut h = side(Role::Host, &token, "pw-5", vec![pb], None, direct, Arc::clone(&shh), true, eh);
+    #[rustfmt::skip]
+    let mut c = side(Role::Controller, &token, "pw-5", vec![pa], None, direct, Arc::clone(&shc), true, ec);
+    c.wait("active", |s| matches!(s, Status::Active { .. }));
+    h.wait("host active", |s| matches!(s, Status::Active { .. }));
+    std::thread::sleep(Duration::from_secs(6));
+    let ids: Vec<u32> = shc.frames.lock().unwrap().iter().map(|f| f.id).collect();
+    let (first, last) = (ids[0], ids[ids.len() - 1]);
+    let share = ids.len() as f64 / f64::from(last - first + 1);
+    let keys = shh.keyreq.load(Ordering::Relaxed);
+    let kbps = shh.bitrate.load(Ordering::Relaxed);
+    println!(
+        "shown {:.1} % of {} frames, {keys} keyframe requests, {kbps} kbit/s",
+        share * 100.0,
+        last - first + 1
+    );
+    assert!(ids.len() >= 60, "{} frames", ids.len());
+    assert!(share >= 0.97, "shown {share}");
+    // One at the start of the capture.
+    assert!(keys <= 3, "{keys} keyframe requests");
+    c.handle.send(Command::Close);
+    h.wait("host ended", |s| matches!(s, Status::Ended(_)));
+    stop.store(true, Ordering::Relaxed);
+}
+
+/// The viewer thread stands still for a while (the user moves the window, a
+/// list is open): the frames of that time are dropped, not queued, and the
+/// picture goes on with a keyframe.
+#[test]
+fn a_stuck_viewer_skips_ahead_with_a_keyframe() {
+    let token = key().to_vec();
+    let (ec, eh) = (
+        Endpoint::bind_at(lo(), None).unwrap(),
+        Endpoint::bind_at(lo(), None).unwrap(),
+    );
+    let (ac, ah) = (ec.sock.local_addr().unwrap(), eh.sock.local_addr().unwrap());
+    let (shc, shh) = (Arc::new(Shared::default()), Arc::new(Shared::default()));
+    let direct = Some(PathKind::Direct);
+    #[rustfmt::skip]
+    let mut h = side(Role::Host, &token, "pw-6", vec![ac], None, direct, Arc::clone(&shh), true, eh);
+    #[rustfmt::skip]
+    let mut c = side(Role::Controller, &token, "pw-6", vec![ah], None, direct, Arc::clone(&shc), true, ec);
+    c.wait("active", |s| matches!(s, Status::Active { .. }));
+    h.wait("host active", |s| matches!(s, Status::Active { .. }));
+    std::thread::sleep(Duration::from_secs(1));
+    let before = {
+        // The fake viewer waits for this lock in `frame`.
+        let held = shc.frames.lock().unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+        held.last().map(|f| f.id).unwrap()
+    };
+    std::thread::sleep(Duration::from_secs(2));
+    let frames = shc.frames.lock().unwrap().clone();
+    let at = frames
+        .windows(2)
+        .position(|w| w[1].id > w[0].id + 1 && w[0].id >= before)
+        .expect("frames were skipped");
+    println!(
+        "{} queued frames shown, then from {} to {}",
+        frames[at].id - before,
+        frames[at].id,
+        frames[at + 1].id
+    );
+    assert!(frames[at + 1].key, "goes on with a keyframe");
+    assert!(frames[at].id - before <= 64, "the queue is bounded");
+    c.handle.send(Command::Close);
+    h.wait("host ended", |s| matches!(s, Status::Ended(_)));
+}

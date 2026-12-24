@@ -47,6 +47,10 @@ pub struct CaptureStatus {
 /// back to GDI, a still-black GDI image or an inaccessible input desktop
 /// (lock screen, UAC) is reported via [`HostVideo::take_status`] and nothing
 /// is sent until the picture is back.
+///
+/// A display change (resolution, rotation, position, unplugged monitor), a
+/// reset graphics driver or a failing encoder does not end the session:
+/// capture and encoder are opened again ([`HostVideo::take_reconfigured`]).
 pub struct HostVideo {
     output: usize,
     cap: Capture,
@@ -59,6 +63,16 @@ pub struct HostVideo {
     max_h: Option<u32>,
     enc_w: u32,
     enc_h: u32,
+    /// Mode and position of the captured display, checked once a second.
+    mode: Option<DisplayMode>,
+    mode_checked: Instant,
+    lost_since: Option<Instant>,
+    /// Capture / encoder must be opened again (at `retry_at`).
+    broken: bool,
+    retry_at: Instant,
+    failures: u32,
+    last_failure: Option<Instant>,
+    reconfigured: bool,
     force_key: bool,
     pending: bool,
     pending_time: i64,
@@ -70,6 +84,12 @@ pub struct HostVideo {
     opened_at: Instant,
     frames: u64,
     gdi_forced: bool,
+    /// Tries left to go back from GDI to Desktop Duplication, which could not
+    /// be opened (the display was just switching, another session of this
+    /// process still held it).
+    dxgi_tries: u8,
+    /// Desktop Duplication shows black since then.
+    black_since: Option<Instant>,
     check_due: bool,
     last_check: Instant,
     locked: bool,
@@ -86,6 +106,21 @@ pub struct HostVideo {
 }
 
 const REFINE_AFTER: Duration = Duration::from_millis(600);
+/// Failures closer together than this count as one problem ...
+const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+/// ... that ends the session after so many attempts to open capture again.
+const MAX_REOPEN: u32 = 12;
+/// Desktop Duplication that cannot be created for this long although the
+/// desktop is accessible: the device is gone (driver reset).
+const LOST_LIMIT: Duration = Duration::from_secs(4);
+
+/// Wait before attempt `n` (1, 2, ...) to open the capture again.
+fn reopen_wait(n: u32) -> Duration {
+    Duration::from_millis((100u64 << n.min(6)).min(3000))
+}
+
+/// (x, y, width, height) of a display on the desktop.
+pub type DisplayMode = (i32, i32, u32, u32);
 
 /// Highest frame rate offered at all (displays above 60 Hz).
 pub const MAX_FPS: u32 = 120;
@@ -111,6 +146,22 @@ impl Drop for TimerResolution {
 
 /// Refresh rate of display `device` (e.g. `\\.\DISPLAY1`), 60 if unknown.
 pub fn display_hz(device: &str) -> u32 {
+    match dev_mode(device).map(|m| m.dmDisplayFrequency) {
+        Some(f) if f > 1 => f,
+        _ => 60,
+    }
+}
+
+/// Position and size of display `device`; `None` when it is gone.
+pub fn display_mode(device: &str) -> Option<DisplayMode> {
+    dev_mode(device).map(|m| {
+        // SAFETY: display devices fill the position member of the union.
+        let p = unsafe { m.Anonymous1.Anonymous2.dmPosition };
+        (p.x, p.y, m.dmPelsWidth, m.dmPelsHeight)
+    })
+}
+
+fn dev_mode(device: &str) -> Option<windows::Win32::Graphics::Gdi::DEVMODEW> {
     use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
     let name: Vec<u16> = device.encode_utf16().chain(std::iter::once(0)).collect();
     let mut dm = DEVMODEW {
@@ -125,10 +176,7 @@ pub fn display_hz(device: &str) -> u32 {
             &mut dm,
         )
     };
-    match dm.dmDisplayFrequency {
-        f if ok.as_bool() && f > 1 => f,
-        _ => 60,
-    }
+    ok.as_bool().then_some(dm)
 }
 
 /// The frame rate the host actually targets: the requested one, never
@@ -137,6 +185,13 @@ pub fn effective_fps(requested: u32, display_hz: u32) -> u32 {
     requested.clamp(1, display_hz.clamp(30, MAX_FPS))
 }
 const NO_FRAME_FALLBACK: Duration = Duration::from_millis(2500);
+/// A black image this long is not just a mode switch (the screen is black for
+/// a moment then): Desktop Duplication does not work here.
+const BLACK_FALLBACK: Duration = Duration::from_millis(1500);
+/// GDI because Desktop Duplication could not be opened: try it again after
+/// this long, so many times.
+const DXGI_AGAIN: Duration = Duration::from_secs(4);
+const DXGI_TRIES: u8 = 3;
 
 /// True when (nearly) every sampled pixel is pure black: what Desktop
 /// Duplication returns in RDP / disconnected sessions. Dark desktops still
@@ -227,6 +282,14 @@ impl HostVideo {
             max_h,
             enc_w,
             enc_h,
+            mode: None,
+            mode_checked: now,
+            lost_since: None,
+            broken: false,
+            retry_at: now,
+            failures: 0,
+            last_failure: None,
+            reconfigured: false,
             force_key: true,
             pending: true,
             pending_time: now_100ns(),
@@ -238,6 +301,8 @@ impl HostVideo {
             opened_at: now,
             frames: 0,
             gdi_forced: rdp,
+            black_since: None,
+            dxgi_tries: DXGI_TRIES,
             check_due: true,
             last_check: now,
             locked: false,
@@ -255,6 +320,7 @@ impl HostVideo {
         })
         .map(|mut v| {
             v.set_fps(fps);
+            v.mode = display_mode(&v.cap.output.device_name);
             v
         })
     }
@@ -353,7 +419,78 @@ impl HostVideo {
 
     /// Waits up to `wait` for screen changes and returns encoded frames (often
     /// none); finished frames of a pipelined encoder are collected as well.
+    /// An error means the capture could not be brought back.
     pub fn next(&mut self, wait: Duration) -> Result<Vec<Encoded>> {
+        if self.broken {
+            let left = self.retry_at.saturating_duration_since(Instant::now());
+            if !left.is_zero() {
+                std::thread::sleep(left.min(wait));
+                return Ok(Vec::new());
+            }
+            if let Err(e) = self.reopen() {
+                return self.failed(e);
+            }
+            self.broken = false;
+            self.reconfigured = true;
+            tracing::info!(
+                backend = self.cap.kind().as_str(),
+                w = self.cap.width,
+                h = self.cap.height,
+                "capture opened again"
+            );
+            // The caller announces the new size before the first frame.
+            return Ok(Vec::new());
+        }
+        match self.next_encoded(wait) {
+            Ok(v) => Ok(v),
+            Err(e) => self.failed(e),
+        }
+    }
+
+    /// Something in the pipeline failed: open it again later, or give up
+    /// (`Err`) when that has not helped for long.
+    fn failed(&mut self, e: MediaError) -> Result<Vec<Encoded>> {
+        let now = Instant::now();
+        if self
+            .last_failure
+            .is_none_or(|t| now.saturating_duration_since(t) > FAILURE_WINDOW)
+        {
+            self.failures = 0;
+        }
+        self.last_failure = Some(now);
+        self.failures += 1;
+        if self.failures > MAX_REOPEN {
+            return Err(e);
+        }
+        tracing::warn!(error = %e, n = self.failures, "host capture failed: opening it again");
+        // Twice in a row: maybe the GPU encoder's driver.
+        if self.failures == 3 && self.pref == EncoderPref::Auto {
+            tracing::warn!("using the software encoder from now on");
+            self.pref = EncoderPref::Software;
+        }
+        self.broken = true;
+        self.retry_at = now + reopen_wait(self.failures);
+        self.set_status(STATE_STARTING, "restarting screen capture");
+        Ok(Vec::new())
+    }
+
+    /// The display changed: open capture and encoder for the new mode.
+    fn display_changed(&mut self) {
+        tracing::info!(old = ?self.mode, "display mode changed");
+        // What did not work in the old mode may work in the new one.
+        self.gdi_forced = super::capture::is_remote_session();
+        self.dxgi_tries = DXGI_TRIES;
+        self.broken = true;
+        self.retry_at = Instant::now();
+    }
+
+    /// True once after size, codec, position or monitor list changed on
+    /// their own ([`HostVideo::config`], [`HostVideo::desktop_rect`]).
+    pub fn take_reconfigured(&mut self) -> bool {
+        std::mem::take(&mut self.reconfigured)
+    }
+
+    fn next_encoded(&mut self, wait: Duration) -> Result<Vec<Encoded>> {
         let mut out: Vec<Encoded> = Vec::new();
         if self.codec == Codec::H264 {
             for f in self.enc.poll_h264()? {
@@ -405,6 +542,27 @@ impl HostVideo {
         }
         let interval = Duration::from_secs_f64(1.0 / f64::from(self.fps));
         let now = Instant::now();
+        if now.saturating_duration_since(self.mode_checked) >= Duration::from_secs(1) {
+            self.mode_checked = now;
+            if display_mode(&self.cap.output.device_name) != self.mode {
+                self.display_changed();
+                return Ok(Vec::new());
+            }
+        }
+        if self.cap.kind() == CaptureKind::Gdi
+            && !self.gdi_forced
+            && self.dxgi_tries > 0
+            && self.opened_at.elapsed() >= DXGI_AGAIN
+        {
+            self.dxgi_tries -= 1;
+            self.opened_at = now;
+            if Capture::open(self.output, Some(CaptureKind::Dxgi), self.fps).is_ok() {
+                tracing::info!("Desktop Duplication works again");
+                self.broken = true;
+                self.retry_at = now;
+                return Ok(Vec::new());
+            }
+        }
         let mut w = wait;
         if self.pending {
             w = w.min(self.next_encode.saturating_duration_since(now));
@@ -425,18 +583,22 @@ impl HostVideo {
                 }
                 self.last_change = Instant::now();
                 self.refined = false;
+                self.lost_since = None;
             }
             CaptureEvent::Lost => {
                 self.check_due = true;
                 self.request_key();
+                let since = *self.lost_since.get_or_insert(now);
+                if now.saturating_duration_since(since) >= LOST_LIMIT {
+                    self.lost_since = None;
+                    return Err(MediaError::msg("capture", "the desktop image stays lost"));
+                }
             }
-            CaptureEvent::Resized { width, height } => {
-                return Err(MediaError::msg(
-                    "capture",
-                    format!("screen resolution changed to {width}x{height}; reconnect"),
-                ));
+            CaptureEvent::Resized { .. } => {
+                self.display_changed();
+                return Ok(Vec::new());
             }
-            CaptureEvent::PointerOnly | CaptureEvent::Timeout => {}
+            CaptureEvent::PointerOnly | CaptureEvent::Timeout => self.lost_since = None,
         }
         if self.frames == 0 && self.opened_at.elapsed() >= NO_FRAME_FALLBACK {
             if self.cap.kind() == CaptureKind::Dxgi && !self.gdi_forced {
@@ -466,10 +628,24 @@ impl HostVideo {
         if self.check_due || self.last_check.elapsed() >= recheck {
             self.check_due = false;
             self.last_check = Instant::now();
-            self.enc.read_bgra(&src)?;
-            if is_black(&self.enc.bgra) {
+            // A picture that was fine: a few lines of it tell enough. The
+            // whole frame is read back only when those are black.
+            let black = (self.status.state != STATE_OK || self.enc.lines_black(&src)?) && {
+                self.enc.read_bgra(&src)?;
+                is_black(&self.enc.bgra)
+            };
+            if black {
                 if self.cap.kind() == CaptureKind::Dxgi && !self.gdi_forced {
-                    self.switch_to_gdi("Desktop Duplication returns black frames")?;
+                    let since = *self.black_since.get_or_insert(now);
+                    if now.saturating_duration_since(since) >= BLACK_FALLBACK {
+                        self.black_since = None;
+                        self.switch_to_gdi("Desktop Duplication returns black frames")?;
+                    } else {
+                        // Look again soon; the viewer keeps the last picture.
+                        self.check_due = true;
+                        self.pending = true;
+                        self.next_encode = now + Duration::from_millis(100);
+                    }
                     return Ok(Vec::new());
                 }
                 self.set_status(
@@ -479,6 +655,7 @@ impl HostVideo {
                 self.pending = false;
                 return Ok(Vec::new());
             }
+            self.black_since = None;
             if self.status.state != STATE_OK {
                 self.set_status(STATE_OK, "");
                 self.request_key();
@@ -583,6 +760,12 @@ impl HostVideo {
     }
 
     fn reopen(&mut self) -> Result<()> {
+        // The monitor may have been unplugged.
+        if super::capture::outputs().is_ok_and(|v| !v.is_empty() && self.output >= v.len()) {
+            tracing::warn!(output = self.output, "the captured monitor is gone");
+            self.output = 0;
+        }
+        self.cap.release();
         let kind = if self.gdi_forced {
             Some(CaptureKind::Gdi)
         } else {
@@ -602,6 +785,9 @@ impl HostVideo {
         self.codec = codec;
         self.enc_w = w;
         self.enc_h = h;
+        self.mode = display_mode(&self.cap.output.device_name);
+        self.display_hz = display_hz(&self.cap.output.device_name);
+        self.lost_since = None;
         self.opened_at = Instant::now();
         self.frames = 0;
         self.check_due = true;
@@ -616,6 +802,8 @@ impl HostVideo {
         }
         let old = self.output;
         self.output = index;
+        self.gdi_forced = super::capture::is_remote_session();
+        self.dxgi_tries = DXGI_TRIES;
         if let Err(e) = self.reopen() {
             self.output = old;
             self.reopen()?;
@@ -772,6 +960,8 @@ pub struct LiveViewer {
     configured: bool,
     title: String,
     failures: u32,
+    restarted: Option<Instant>,
+    restarts: u32,
     _mf: Option<MfGuard>,
     _com: ComGuard,
 }
@@ -846,6 +1036,8 @@ impl LiveViewer {
             configured: false,
             title: title.to_owned(),
             failures: 0,
+            restarted: None,
+            restarts: 0,
             _mf: mf,
             _com: com,
         })
@@ -902,14 +1094,40 @@ impl LiveViewer {
         // (the next session presents on WARP).
         if r.is_err() {
             self.failures += 1;
+            self.restart_decoder();
             if self.failures == FAIL_LIMIT {
                 tracing::warn!("presentation keeps failing: falling back to software next time");
                 FELL_BACK.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         } else {
             self.failures = 0;
+            self.restarts = 0;
         }
         r
+    }
+
+    /// A frame could not be decoded (or shown): start the decoder over at
+    /// most once a second; the next keyframe continues the picture. After
+    /// three attempts in a row without the GPU.
+    fn restart_decoder(&mut self) {
+        let now = Instant::now();
+        if self.codec != CODEC_H264
+            || self
+                .restarted
+                .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.restarted = Some(now);
+        self.restarts += 1;
+        if self.restarts == 3 {
+            tracing::warn!("H.264 decoding keeps failing: software decoder");
+            super::bench::HW_DECODE.store(false, std::sync::atomic::Ordering::Relaxed);
+            super::bench::DXVA2_DECODE.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Err(e) = self.dec.start_h264() {
+            tracing::warn!(error = %e, "decoder restart failed");
+        }
     }
 
     /// Processes window messages: `None` once closed, else captured input.
