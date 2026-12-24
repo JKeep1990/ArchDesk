@@ -107,7 +107,7 @@ signature 2.2.0: Apache-2.0 OR MIT [ArchDesk.exe, archdesk-server]
 slab 0.4.12: MIT [archdesk-server]
 smallvec 1.16.3: MIT OR Apache-2.0 [archdesk-server]
 snow 0.9.7: Apache-2.0 OR MIT [ArchDesk.exe]
-socket2 0.6.5: MIT OR Apache-2.0 [archdesk-server]
+socket2 0.6.5: MIT OR Apache-2.0 [ArchDesk.exe, archdesk-server]
 spake2 0.4.0: MIT OR Apache-2.0 [ArchDesk.exe]
 spki 0.7.3: Apache-2.0 OR MIT [ArchDesk.exe, archdesk-server]
 subtle 2.6.1: BSD-3-Clause [ArchDesk.exe, archdesk-server]
@@ -3969,7 +3969,7 @@ SOFTWARE.
 socket2 0.6.5
 License: MIT OR Apache-2.0
 Repository: https://github.com/rust-lang/socket2
-Used by: archdesk-server
+Used by: ArchDesk.exe, archdesk-server
 
 --- LICENSE-APACHE ---
 Apache License, Version 2.0: the standard terms, identical to LICENSE-APACHE.

@@ -795,6 +795,10 @@ mod tests {
 
     impl WsConn for Conn {
         fn send(&self, data: &[u8]) -> Result<(), String> {
+            // A closed connection takes nothing (it used to answer a Ping).
+            if self.0.inbox.lock().unwrap().1 {
+                return Err("closed".into());
+            }
             let Ok(Decoded::Known(e)) = decode_signaling(data) else {
                 return Err("bad envelope".into());
             };

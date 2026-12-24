@@ -116,6 +116,8 @@ if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
 # --- third-party notices (warning only: Dependabot lock updates must not fail CI) ---
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'tools\gen-third-party.ps1') -Check
 if ($LASTEXITCODE -ne 0) { Write-Warning 'THIRD-PARTY-NOTICES.txt is stale: run tools\gen-third-party.ps1' }
+# A warning only: the exit code must not become the script's (it failed CI from 0.2.4 to 0.2.6).
+$global:LASTEXITCODE = 0
 
 # --- Linux musl server ------------------------------------------------------------
 $srvLinux = $null
